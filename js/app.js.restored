@@ -1,0 +1,1988 @@
+/**
+ * FamFinance ��ҵ�������
+ * ��ѭ Vercel �淶���¼�ί�С�ģ�黯��try/catch ����߽硢��ȫ�ֱ���
+ */
+const App = (() => {
+    // ���� ״??��������������������������������������������������������������������������
+    let _currentPage = 'dashboard';
+    let _currentMonth = '';  // YYYY-MM
+    let _selectedDates = new Set(); // ѡ�е���??YYYY-MM-DD
+    let _isCalendarDragging = false;
+    let _calendarDragAction = 'add';
+
+    // ���� ��ʽ����??����������������������������������������������������������������
+    const fmt = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' });
+    const fmtCurrency = (v) => fmt.format(v || 0);
+
+    const getCategoryBadgeClass = (cat) => {
+        const map = { '����': 'income', '֧��': 'expense', '��ת': 'transfer', '���': 'loan' };
+        return `badge badge--${map[cat] || 'transfer'}`;
+    };
+
+    const init = () => {
+        if (!window.store) {
+            console.warn('[App.init] Store not found, retrying...');
+            setTimeout(init, 50);
+            return;
+        }
+
+        const now = new Date();
+        _currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+
+        const todayStr = now.toISOString().split('T')[0];
+        const dateInput = document.getElementById('tx-date');
+        if (dateInput) dateInput.value = todayStr;
+
+        const filterMonth = document.getElementById('filter-month');
+        if (filterMonth) filterMonth.value = _currentMonth;
+
+        const savedTheme = localStorage.getItem('FAMFINANCE_THEME') || 'dark';
+        document.documentElement.setAttribute('data-theme', savedTheme);
+
+        bindEvents();
+
+        window.store.subscribe(() => {
+            renderDynamicSelects();
+            renderCurrentPage();
+            renderAssetsPage();
+        });
+
+        renderDynamicSelects();
+        updateTypeOptions('֧��');
+        updatePageSubtitle();
+
+        renderCurrentPage();
+        renderSettingsPage();
+        
+        // V7 Ԥ���ʼ?'        initBudgetWizard();
+        checkRollover();
+    };
+
+    // ���� ��Ⱦ�����õ�ö�ٵ�����??��������������������������������������
+    const renderDynamicSelects = () => {
+        const enums = window.store.getEnums();
+
+        const renderOpts = (id, list, addAll = false) => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.innerHTML = (addAll ? '<option value="">ȫ��</option>' : '') +
+                list.map(v => `<option value="${v}">${v}</option>`).join('');
+        };
+
+        // V5: ��Ⱦ������������ÿ�˫�ط���ĸ����˻�������׷�ӹ��������ƹ��ˣ�
+        const renderAccountOpts = (id, addAll = false, filterByOwner = null) => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            const ownersMap = enums.accountOwners || {};
+            
+            let filteredAccs = enums.ACCOUNTS || [];
+            let filteredCredits = enums.CREDIT_ACCOUNTS || [];
+            
+            if (filterByOwner) {
+                // �����������Լ��Ŀ��ͼ�ͥ����
+                const isAllow = (name) => !ownersMap[name] || ownersMap[name] === '��ͬ' || ownersMap[name] === filterByOwner;
+                filteredAccs = filteredAccs.filter(acc => isAllow(acc));
+                filteredCredits = filteredCredits.filter(c => isAllow(c.name));
+            }
+
+            let html = addAll ? '<option value="">ȫ���˻�</option>' : '';
+            if (filteredAccs.length > 0) {
+                html += `<optgroup label="�����??>` + filteredAccs.map(v => `<option value="${v}">${v}</option>`).join('') + `</optgroup>`;
+            }
+            if (filteredCredits.length > 0) {
+                html += `<optgroup label="���ý���˻�">` + filteredCredits.map(c => `<option value="${c.name}">${c.name}</option>`).join('') + `</optgroup>`;
+            }
+            el.innerHTML = html;
+        };
+
+        // ȫ�ּ���?'        const globalOpEl = document.getElementById('global-operator');
+        const currOp = globalOpEl ? globalOpEl.value : null;
+        if (globalOpEl) {
+            globalOpEl.innerHTML = enums.MEMBERS.map(v => `<option value="${v}">${v}</option>`).join('');
+            if (currOp && enums.MEMBERS.includes(currOp)) globalOpEl.value = currOp;
+        }
+
+        const benEl = document.getElementById('tx-beneficiary');
+        if (benEl) {
+            const currBen = benEl.value;
+            benEl.innerHTML = '<option value="">(��ͥ����)</option>' + enums.MEMBERS.map(v => `<option value="${v}">${v}</option>`).join('');
+            if (currBen) benEl.value = currBen;
+        }
+
+        // ��ǰѡ���Ľ�ɫ�����ڹ���˽���˻�
+        const currentOperatorName = globalOpEl ? globalOpEl.value : enums.MEMBERS[0];
+
+        // ���˵���?'        renderAccountOpts('tx-account', false, currentOperatorName);
+        renderAccountOpts('tx-transfer-from', false, currentOperatorName);
+        renderAccountOpts('tx-transfer-to', false, null);
+
+        // ɸѡ��
+        renderOpts('filter-member', enums.MEMBERS, true);
+        renderAccountOpts('filter-account', true, null);
+
+        // �������
+        const loanTargets = new Set();
+        window.store.getTransactions({ category: '���' }).forEach(tx => {
+            if (tx.loanTarget) loanTargets.add(tx.loanTarget);
+        });
+        const datalist = document.getElementById('loan-target-list');
+        if (datalist) {
+            datalist.innerHTML = Array.from(loanTargets).map(v => `<option value="${v}">`).join('');
+        }
+
+        // V5: Ӧ��ɫ��
+        const hue = enums.memberColors?.[currentOperatorName] || 210;
+        document.documentElement.style.setProperty('--primary-h', hue);
+
+        // �������½ǲ��������
+        document.getElementById('sidebar-member-count').textContent = `��ͥ��Ա ${enums.MEMBERS.length} ��`;
+
+        // V6: ��Ⱦ��ǩ
+        renderTagsPool();
+    };
+
+    const renderTagsPool = () => {
+        const pool = document.getElementById('tx-tags-pool');
+        if (!pool) return;
+        const enums = window.store.getEnums();
+        const tags = enums.TAGS || [];
+        const tagsHidden = document.getElementById('tx-tags');
+        const currentActive = tagsHidden ? new Set(tagsHidden.value ? tagsHidden.value.split('|') : []) : new Set();
+
+        pool.innerHTML = tags.map(tag => {
+            const isActive = currentActive.has(tag);
+            return `<button type="button" class="tx-tag-pill ${isActive ? 'active' : ''}" data-tag="${tag}">${tag}</button>`;
+        }).join('');
+
+        pool.querySelectorAll('.tx-tag-pill').forEach(btn => {
+            btn.addEventListener('click', () => {
+                btn.classList.toggle('active');
+                if (tagsHidden) {
+                    const activePills = pool.querySelectorAll('.tx-tag-pill.active');
+                    tagsHidden.value = Array.from(activePills).map(p => p.dataset.tag).join('|');
+                }
+            });
+        });
+    };
+
+    const bindEvents = () => {
+        // ���� ���� ����
+        document.querySelectorAll('.nav-item').forEach(item => {
+            item.addEventListener('click', e => {
+                e.preventDefault();
+                const page = item.dataset.page;
+                if (page) navigateTo(page);
+            });
+        });
+
+        // ���� �����л� ����
+        document.getElementById('btn-theme')?.addEventListener('click', () => {
+            const current = document.documentElement.getAttribute('data-theme');
+            const next = current === 'dark' ? 'light' : 'dark';
+            document.documentElement.setAttribute('data-theme', next);
+            localStorage.setItem('FAMFINANCE_THEME', next);
+            if (window.chartManager) window.chartManager.updateTheme();
+        });
+
+        // ���� ȫ�ֽ�ɫ�л� ����
+        document.getElementById('global-operator')?.addEventListener('change', (e) => {
+            const memberName = e.target.value;
+            const enums = window.store.getEnums();
+            const hue = enums.memberColors?.[memberName] || 210;
+            document.documentElement.style.setProperty('--primary-h', hue);
+            renderDynamicSelects();
+            if (typeof window.showToast === 'function') {
+                window.showToast(`���л���?${memberName}����ר�������ӽ�`, 'info');
+            }
+        });
+
+        // ���� ����ֶοؼ� ����
+        document.querySelectorAll('.segment-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('.segment-btn').forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                const cat = btn.dataset.value;
+                document.getElementById('tx-category').value = cat;
+                updateTypeOptions(cat);
+
+                const toggleLayout = (id, isShow, isRequiredIdList = []) => {
+                    const el = document.getElementById(id);
+                    if (el) {
+                        el.hidden = !isShow;
+                        isRequiredIdList.forEach(inputId => {
+                            const inputEl = document.getElementById(inputId);
+                            if (inputEl) inputEl.required = isShow;
+                        });
+                    }
+                };
+
+                if (cat === '��ת') {
+                    toggleLayout('wrapper-type', false, ['tx-type']);
+                    toggleLayout('wrapper-beneficiary', false);
+                    toggleLayout('wrapper-account', false, ['tx-account']);
+                    toggleLayout('wrapper-transfer', true, ['tx-transfer-from', 'tx-transfer-to']);
+                    toggleLayout('wrapper-loan-target', false, ['tx-loan-target']);
+                } else if (cat === '���') {
+                    toggleLayout('wrapper-type', true, ['tx-type']);
+                    toggleLayout('wrapper-beneficiary', false);
+                    toggleLayout('wrapper-account', true, ['tx-account']);
+                    toggleLayout('wrapper-transfer', false, ['tx-transfer-from', 'tx-transfer-to']);
+                    toggleLayout('wrapper-loan-target', true, ['tx-loan-target']);
+                } else {
+                    toggleLayout('wrapper-type', true, ['tx-type']);
+                    toggleLayout('wrapper-beneficiary', cat === '֧��');
+                    toggleLayout('wrapper-account', true, ['tx-account']);
+                    toggleLayout('wrapper-transfer', false, ['tx-transfer-from', 'tx-transfer-to']);
+                    toggleLayout('wrapper-loan-target', false, ['tx-loan-target']);
+                }
+            });
+        });
+
+        // ���� �ύ ����
+        document.getElementById('tx-form')?.addEventListener('submit', onFormSubmit);
+        document.getElementById('rq-form')?.addEventListener('submit', onRenqingFormSubmit);
+        document.getElementById('rq-filter-contact')?.addEventListener('change', renderRenqingPage);
+
+        // ���� ɾ�� ����
+        document.body.addEventListener('click', e => {
+            const btn = e.target.closest('[data-delete-id]');
+            if (btn) {
+                const id = btn.dataset.deleteId;
+                if (confirm('ȷ��Ҫɾ��������¼��?')) {
+                    window.store.deleteTransaction(id);
+                    showToast('��¼��ɾ?', 'success');
+                }
+            }
+        });
+
+        // ���� ɸ??����
+        ['filter-month', 'filter-category', 'filter-member', 'filter-account'].forEach(id => {
+            document.getElementById(id)?.addEventListener('change', () => renderTransactionsPage());
+        });
+
+        // ���� ���� ����
+        document.getElementById('btn-save-balances')?.addEventListener('click', saveInitialBalances);
+
+        // ���� ���� ����
+        document.getElementById('btn-prev-month')?.addEventListener('click', () => { _selectedDates.clear(); changeCalendarMonth(-1); });
+        document.getElementById('btn-next-month')?.addEventListener('click', () => { _selectedDates.clear(); changeCalendarMonth(1); });
+        document.getElementById('btn-current-month')?.addEventListener('click', () => {
+            const now = new Date();
+            _calendarMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+            _selectedDates.clear();
+            renderCalendarPage();
+            renderCalendarDetail();
+        });
+
+        // ���� ͳ�� ����
+        document.querySelectorAll('.stat-card[data-stat-type]').forEach(card => {
+            card.addEventListener('click', () => openDashboardModal(card.dataset.statType));
+        });
+        document.getElementById('btn-close-dashboard-modal')?.addEventListener('click', closeDashboardModal);
+
+        // ���� ��ק ����
+        const calContainer = document.getElementById('calendar-days-container');
+        if (calContainer) {
+            calContainer.addEventListener('mousedown', (e) => {
+                const dayEl = e.target.closest('.calendar-day[data-date]');
+                if (!dayEl) return;
+                _isCalendarDragging = true;
+                const dateStr = dayEl.dataset.date;
+                _calendarDragAction = _selectedDates.has(dateStr) ? 'remove' : 'add';
+                toggleCalendarDate(dateStr, _calendarDragAction);
+            });
+            calContainer.addEventListener('mouseover', (e) => {
+                toggleCalendarDate(dayEl.dataset.date, _calendarDragAction);
+            });
+
+            document.addEventListener('mouseup', () => {
+                if (_isCalendarDragging) {
+                    _isCalendarDragging = false;
+                    renderCalendarDetail();
+                }
+            });
+        }
+
+        // ���� ת�ƻ��� ����
+        document.getElementById('btn-close-migration')?.addEventListener('click', closeMigrationModal);
+        document.getElementById('btn-cancel-migration')?.addEventListener('click', closeMigrationModal);
+        document.getElementById('btn-confirm-migration')?.addEventListener('click', confirmMigration);
+
+        // ������ϸ�µ�ɸѡ���¼�
+        ['cal-filter-member', 'cal-filter-category'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.addEventListener('change', () => renderCalendarDetail());
+        });
+        document.getElementById('btn-close-modal')?.addEventListener('click', closeDailyModal);
+    };
+
+    // ���� ҳ�浼�� ������������������������������������������������������������������
+    const navigateTo = (page) => {
+        _currentPage = page;
+
+        // ���µ�������
+        document.querySelectorAll('.nav-item').forEach(item => {
+            item.classList.toggle('active', item.dataset.page === page);
+        });
+
+        // �л�ҳ��
+        document.querySelectorAll('.page').forEach(el => {
+            const isTarget = el.id === `page-${page}`;
+            el.hidden = !isTarget;
+            el.classList.toggle('active', isTarget);
+        });
+
+        // ���±���
+        const titleMap = { dashboard: '�Ǳ�?', transactions: '�˵���ϸ', calendar: '�˱�����', assets: '�ʲ�����', budget: 'Ԥ�����', analytics: '��������', settings: '����', renqing: '������?', help: 'ʹ�ð���' };
+        document.getElementById('page-title').textContent = titleMap[page] || '';
+        updatePageSubtitle();
+
+        if (page === 'settings') renderSettingsPage();
+        renderCurrentPage();
+    };
+
+    const updatePageSubtitle = () => {
+        const now = new Date();
+        const subtitle = `${now.getFullYear()}?${now.getMonth() + 1}��`;
+        document.getElementById('page-subtitle').textContent = subtitle;
+    };
+
+    const renderDashboardCharts = () => {
+        if (window.chartManager) {
+            window.chartManager.renderDashboard(_currentMonth);
+        }
+    };
+
+    // ���� ��Ⱦ��ǰҳ�� ������������������������������������������������������������
+    const renderCurrentPage = () => {
+        if (!window.store) return;
+        updateStatsCards();
+        if (_currentPage === 'dashboard') {
+            renderDashboardCharts();
+        } else if (_currentPage === 'transactions') {
+            renderTransactionsPage();
+        } else if (_currentPage === 'calendar') {
+            renderCalendarPage();
+            // Ĭ��չ������������'?'            renderCalendarDetail();
+        } else if (_currentPage === 'assets') {
+            renderAssetsPage();
+        } else if (_currentPage === 'budget') {
+            renderBudgetPage();
+        } else if (_currentPage === 'analytics') {
+            renderAnalyticsPage();
+        } else if (_currentPage === 'renqing') {
+            renderRenqingPage();
+        }
+    };
+
+    // ���� ����ͳ�ƿ�Ƭ ������������������������������������������������������������
+    const updateStatsCards = () => {
+        try {
+            const stats = window.store.getMonthlyStats(_currentMonth);
+            const total = window.store.getTotalAssets();
+
+            document.getElementById('stat-total').textContent = fmtCurrency(total);
+            document.getElementById('stat-income').textContent = fmtCurrency(stats.income);
+            document.getElementById('stat-expense').textContent = fmtCurrency(stats.expense);
+
+            const netEl = document.getElementById('stat-net');
+            netEl.textContent = fmtCurrency(stats.net);
+            netEl.className = `stat-card__value ${stats.net >= 0 ? 'text-income' : 'text-expense'}`;
+        } catch (e) {
+            console.error('[App.updateStatsCards]', e);
+        }
+    };
+
+    // ���� �˵����� ��������������������������������������������������������������������
+    const renderTransactionsPage = () => {
+        try {
+            const filters = {
+                month: document.getElementById('filter-month')?.value || '',
+                category: document.getElementById('filter-category')?.value || '',
+                member: document.getElementById('filter-member')?.value || '',
+                account: document.getElementById('filter-account')?.value || ''
+            };
+            // ���˿��ַ���
+            Object.keys(filters).forEach(k => { if (!filters[k]) delete filters[k]; });
+
+            const txs = window.store.getTransactions(filters);
+            const tbody = document.getElementById('tx-tbody');
+            if (!tbody) return;
+
+            if (txs.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="9" class="text-center" style="padding:2.5rem;color:var(--text-muted)"><i class="fa-solid fa-inbox" style="font-size:2rem;display:block;margin-bottom:.5rem"></i>���޼�¼</td></tr>`;
+                return;
+            }
+
+            tbody.innerHTML = txs.map(tx => {
+                const isIncome = tx.category === '����';
+                const isExpense = tx.category === '֧��';
+                const amountClass = isIncome ? 'text-income' : isExpense ? 'text-expense' : '';
+                const sign = isIncome ? '+' : isExpense ? '-' : '';
+
+                return `<tr>
+                    <td>${tx.date}</td>
+                    <td><span class="${getCategoryBadgeClass(tx.category)}">${tx.category}</span></td>
+                    <td>${tx.type || '-'}</td>
+                    <td>${tx.member || '-'}</td>
+                    <td>${tx.account || '-'}</td>
+                    <td>${tx.flag ? `<span class="badge badge--flag">${tx.flag}</span>` : '-'}</td>
+                    <td style="max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${tx.note || '-'}</td>
+                    <td class="text-right ${amountClass}"><strong>${sign}${fmtCurrency(tx.amount)}</strong></td>
+                    <td class="text-center">
+                        <button class="btn-delete" data-delete-id="${tx.id}" aria-label="ɾ����¼">
+                            <i class="fa-solid fa-trash-can" aria-hidden="true"></i>
+                        </button>
+                    </td>
+                </tr>`;
+            }).join('');
+
+            // ����???'            const totalIncome = txs.filter(t => t.category === '����').reduce((s, t) => s + t.amount, 0);
+            const totalExpense = txs.filter(t => t.category === '֧��').reduce((s, t) => s + t.amount, 0);
+            const summary = document.getElementById('tx-summary');
+            if (summary) {
+                summary.textContent = `??${txs.length} ??| ���� ${fmtCurrency(totalIncome)} | ֧�� ${fmtCurrency(totalExpense)} | ����: ${fmtCurrency(totalIncome - totalExpense)}`;
+            }
+        } catch (e) {
+            console.error('[App.renderTransactionsPage]', e);
+        }
+    };
+
+    // ���� ������ͼ ��������������������������������������������������������������������
+    let _calendarMonth = ''; // ��ǰ�鿴�������·�YYYY-MM
+
+    const changeCalendarMonth = (offset) => {
+        if (!_calendarMonth) return;
+        const [y, m] = _calendarMonth.split('-').map(Number);
+        const d = new Date(y, m - 1 + offset, 1);
+        _calendarMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+        renderCalendarPage();
+        renderCalendarDetail();
+    };
+
+    const renderCalendarPage = () => {
+        try {
+            if (!_calendarMonth) {
+                const now = new Date();
+                _calendarMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+            }
+
+            const [year, month] = _calendarMonth.split('-').map(Number);
+            document.getElementById('calendar-title-display').textContent = `${year}?${month}��`;
+
+            const firstDay = new Date(year, month - 1, 1).getDay();
+            const startOffset = firstDay === 0 ? 6 : firstDay - 1; // ��һΪ��һ?'            const daysInMonth = new Date(year, month, 0).getDate();
+            const daysInPrevMonth = new Date(year, month - 1, 0).getDate();
+
+            const txs = window.store.getTransactions({ month: _calendarMonth });
+            const dailyData = {};
+            txs.forEach(tx => {
+                if (!dailyData[tx.date]) dailyData[tx.date] = { income: 0, expense: 0, list: [] };
+                dailyData[tx.date].list.push(tx);
+                if (tx.category === '����') dailyData[tx.date].income += tx.amount;
+                if (tx.category === '֧��') dailyData[tx.date].expense += tx.amount;
+            });
+
+            const container = document.getElementById('calendar-days-container');
+            if (!container) return;
+
+            let html = '';
+
+            // �ϸ��µ�β��
+            for (let i = startOffset - 1; i >= 0; i--) {
+                html += `<div class="calendar-day other-month"><div class="calendar-date">${daysInPrevMonth - i}</div></div>`;
+            }
+
+            // ��ǰ?'            const todayStr = new Date().toISOString().split('T')[0];
+            for (let d = 1; d <= daysInMonth; d++) {
+                const dateStr = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+                const data = dailyData[dateStr];
+                const isToday = dateStr === todayStr;
+
+                let statsHtml = '';
+                if (data) {
+                    if (data.income > 0) statsHtml += `<div class="calendar-summary__item income">+ ${data.income}</div>`;
+                    if (data.expense > 0) statsHtml += `<div class="calendar-summary__item expense">- ${data.expense}</div>`;
+                }
+
+                // ������ʾ����֧��?'                let titleText = '�޼�?';
+                if (data) {
+                    titleText = `����: +${fmtCurrency(data.income)}\n֧��: -${fmtCurrency(data.expense)}\n��?? ${fmtCurrency(data.income - data.expense)}`;
+                }
+
+                html += `
+                    <div class="calendar-day ${isToday ? 'today' : ''} ${data ? 'has-records' : ''} ${_selectedDates.has(dateStr) ? 'selected' : ''}" 
+                         data-date="${dateStr}"
+                         title="${titleText}">
+                        <div class="calendar-date">${d}</div>
+                        <div class="calendar-summary">${statsHtml}</div>
+                    </div>`;
+            }
+
+            // �¸��µ�
+            const totalCells = startOffset + daysInMonth;
+            const nextDays = totalCells % 7 === 0 ? 0 : 7 - (totalCells % 7);
+            for (let i = 1; i <= nextDays; i++) {
+                html += `<div class="calendar-day other-month"><div class="calendar-date">${i}</div></div>`;
+            }
+
+            container.innerHTML = html;
+
+        } catch (e) {
+            console.error('[App.renderCalendarPage]', e);
+        }
+    };
+
+    const showDailyModal = (dateStr) => {
+        const modal = document.getElementById('daily-detail-modal');
+        const tbody = document.getElementById('modal-daily-tbody');
+        document.getElementById('modal-date-title').textContent = `${dateStr.replace(/-/g, '/')} ���˵���ϸ`;
+
+        const txs = window.store.getTransactions({}).filter(tx => tx.date === dateStr);
+        if (txs.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="4" class="text-center" style="color:var(--text-muted);padding:2rem">����û�н��׼�¼</td></tr>`;
+        } else {
+            tbody.innerHTML = txs.map(tx => {
+                const isIncome = tx.category === '����';
+                const isExpense = tx.category === '֧��';
+                const amountClass = isIncome ? 'text-income' : isExpense ? 'text-expense' : '';
+                const sign = isIncome ? '+' : isExpense ? '-' : '';
+
+                return `<tr>
+                    <td><span class="${getCategoryBadgeClass(tx.category)}">${tx.category}</span></td>
+                    <td style="max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${tx.type} ${tx.note || ''}">${tx.type}</td>
+                    <td>${tx.account || '-'}</td>
+                    <td class="text-right ${amountClass}"><strong>${sign}${fmtCurrency(tx.amount)}</strong></td>
+                </tr>`;
+            }).join('');
+        }
+
+        modal.hidden = false;
+        // Trigger reflow
+        void modal.offsetWidth;
+        modal.classList.add('active');
+    };
+
+    const closeDailyModal = () => {
+        const modal = document.getElementById('daily-detail-modal');
+        modal.classList.remove('active');
+        setTimeout(() => { modal.hidden = true; }, 250); // wait for animation
+    };
+
+    // ���� �Ǳ���ģ̬�� ����
+    const openDashboardModal = (type) => {
+        const modal = document.getElementById('dashboard-detail-modal');
+        const titleEl = document.getElementById('dashboard-modal-title');
+        const bodyEl = document.getElementById('dashboard-modal-body');
+
+        let html = '';
+        // �Ǳ������ǻ��� _currentMonth (����ȫ��)
+        const currentMonth = _currentMonth;
+
+        if (type === 'networth') {
+            titleEl.textContent = '���ʲ���?';
+            const balances = window.store.getAccountBalances();
+            const total = window.store.getTotalAssets();
+            html = `<div style="margin-bottom:1rem;color:var(--text-sub)">ȫ�˻���������?? <strong style="color:var(--text-main);font-size:1.2rem">${fmtCurrency(total)}</strong></div>`;
+            html += `<table class="data-table"><thead><tr><th>�˻�����</th><th class="text-right">��ǰ���</th></tr></thead><tbody>`;
+            Object.entries(balances).forEach(([acc, bal]) => {
+                // ������Ϊ������?'                html += `<tr><td>${acc}</td><td class="text-right ${bal < 0 ? 'text-expense' : 'text-income'}">${fmtCurrency(bal)}</td></tr>`;
+            });
+            html += `</tbody></table>`;
+        } else if (type === 'income' || type === 'expense') {
+            const isIncome = type === 'income';
+            titleEl.textContent = isIncome ? '����������ˮ' : '����֧����ˮ';
+            const txs = window.store.getTransactions({ month: currentMonth, category: isIncome ? '����' : '֧��' });
+
+            if (txs.length === 0) {
+                html = `<div class="text-center" style="color:var(--text-muted);padding:2rem">����û��${isIncome ? '����' : '֧��'}��¼</div>`;
+            } else {
+                html = `<table class="data-table"><thead><tr><th>����</th><th>����</th><th>���</th></tr></thead><tbody>`;
+                // �������ڵ�������
+                txs.sort((a, b) => new Date(b.date) - new Date(a.date)).forEach(tx => {
+                    html += `<tr>
+                        <td style="color:var(--text-sub)">${tx.date.substring(5)}</td>
+                        <td style="max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${tx.type} ${tx.note || ''}">${tx.type} <span style="color:var(--text-muted);font-size:0.85em;margin-left:4px">${tx.note || ''}</span></td>
+                        <td class="text-right ${isIncome ? 'text-income' : 'text-expense'}"><strong>${isIncome ? '+' : '-'}${fmtCurrency(tx.amount)}</strong></td>
+                    </tr>`;
+                });
+                html += `</tbody></table>`;
+            }
+        } else if (type === 'balance') {
+            titleEl.textContent = '���½��๹��';
+            const stats = window.store.getMonthlyStats(currentMonth);
+            html = `
+                <div style="display:flex;flex-direction:column;gap:1.5rem;padding:1rem;">
+                    <div style="display:flex;justify-content:space-between;border-bottom:1px dashed var(--border-color);padding-bottom:0.5rem">
+                        <span style="font-weight:500">��������??</span><span class="text-income">+ ${fmtCurrency(stats.income)}</span>
+                    </div>
+                    <div style="display:flex;justify-content:space-between;border-bottom:1px dashed var(--border-color);padding-bottom:0.5rem">
+                        <span style="font-weight:500">������֧??</span><span class="text-expense">- ${fmtCurrency(stats.expense)}</span>
+                    </div>
+                    <div style="display:flex;justify-content:space-between;font-size:1.2rem;font-weight:600;padding-top:0.5rem">
+                        <span>������</span><span style="color:${stats.net >= 0 ? 'var(--color-income)' : 'var(--color-expense)'}">${stats.net >= 0 ? '+' : ''}${fmtCurrency(stats.net)}</span>
+                    </div>
+                    <p style="color:var(--text-muted);font-size:0.9rem;margin-top:1rem;text-align:center;background:var(--bg-box);padding:1rem;border-radius:var(--radius-md)">
+                        <i class="fa-solid fa-circle-info"></i> ���� = �������� - ����֧��
+                    </p>
+                </div>
+            `;
+        }
+
+        bodyEl.innerHTML = html;
+        modal.hidden = false;
+        void modal.offsetWidth;
+        modal.classList.add('active');
+    };
+
+    const closeDashboardModal = () => {
+        const modal = document.getElementById('dashboard-detail-modal');
+        modal.classList.remove('active');
+        setTimeout(() => { modal.hidden = true; }, 250);
+    };
+
+    // ���� �˻����鵯�� ����
+    const openAccountDetail = (target, type = 'account') => {
+        const modal = document.getElementById('account-detail-modal');
+        const titleEl = document.getElementById('account-modal-title');
+        const summaryEl = document.getElementById('account-modal-summary');
+        const tbody = document.getElementById('account-modal-tbody');
+
+        if (!modal || !tbody) return;
+
+        titleEl.textContent = `${target} - ${type === 'loan' ? '���' : '�˻�'}��ϸ`;
+
+        // ��ȡ��ˮ
+        const params = type === 'loan' ? { loanTarget: target.split(' <-> ')[1] || target, member: target.split(' <-> ')[0] } : { account: target };
+        const txs = window.store.getTransactions(params);
+        
+        let balance = 0;
+        if (type === 'loan') {
+            const loanStats = window.store.getLoanStats();
+            balance = (loanStats[target] ? loanStats[target].net : 0);
+        } else {
+            balance = window.store.getAccountBalances()[target] || 0;
+        }
+
+        // ��Ⱦ��?'        summaryEl.innerHTML = `
+            <div class="rq-summary-row" style="padding:0">
+                <div class="rq-stat-badge rq-net ${balance >= 0 ? 'pos' : 'neg'}">
+                    <i class="fa-solid fa-wallet"></i>
+                    <span>��ǰ���</span>
+                    <strong>${fmtCurrency(balance)}</strong>
+                </div>
+                <div class="rq-stat-badge">
+                    <i class="fa-solid fa-list-ul"></i>
+                    <span>��¼����</span>
+                    <strong>${txs.length} ��</strong>
+                </div>
+            </div>
+        `;
+
+        // ��Ⱦ��ˮ����
+        if (txs.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="4" class="text-center" style="padding:2rem;color:var(--text-muted)">������ˮ��¼</td></tr>`;
+        } else {
+            tbody.innerHTML = txs.map(tx => {
+                const isIncome = tx.category === '����' || (tx.category === '���' && (tx.type === '����' || tx.type === '�ջ�?'));
+                const isExpense = tx.category === '֧��' || (tx.category === '���' && (tx.type === 'ȥ��?? || tx.type === '���'));
+                const amountClass = isIncome ? 'text-income' : isExpense ? 'text-expense' : '';
+                const sign = isIncome ? '+' : isExpense ? '-' : '';
+
+                return `<tr>
+                    <td>${tx.date.substring(5)}</td>
+                    <td><span class="${getCategoryBadgeClass(tx.category)}">${tx.category}</span><br><small style="color:var(--text-muted)">${tx.type}</small></td>
+                    <td style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${tx.note || ''}">${tx.note || '-'}</td>
+                    <td class="text-right ${amountClass}"><strong>${sign}${fmtCurrency(tx.amount)}</strong></td>
+                </tr>`;
+            }).join('');
+        }
+
+        modal.hidden = false;
+        void modal.offsetWidth;
+        modal.classList.add('active');
+    };
+
+    const closeAccountDetail = () => {
+        const modal = document.getElementById('account-detail-modal');
+        if (!modal) return;
+        modal.classList.remove('active');
+        setTimeout(() => { modal.hidden = true; }, 250);
+    };
+
+    // ���� �ʲ�����??����������������������������������������������������������������
+    const renderAssetsPage = () => {
+        try {
+            const balances = window.store.getAccountBalances();
+            const initBalances = window.store.getState().accountBalances;
+            const enums = window.store.getEnums();
+
+            // �˻���Ƭ
+            const grid = document.getElementById('assets-grid');
+            if (grid) {
+                let html = enums.ACCOUNTS.map(acc => {
+                    const val = balances[acc] || 0;
+                    const cls = val >= 0 ? 'positive' : 'negative';
+                    return `<article class="account-card clickable" onclick="window.app.openAccountDetail('${acc}')">
+                        <div class="account-card__name">${acc}</div>
+                        <div class="account-card__amount ${cls}">${fmtCurrency(val)}</div>
+                    </article>`;
+                }).join('');
+
+                if (enums.CREDIT_ACCOUNTS && enums.CREDIT_ACCOUNTS.length > 0) {
+                    html += enums.CREDIT_ACCOUNTS.map(credit => {
+                        const val = balances[credit.name] || 0;
+                        const limit = credit.limit || 0;
+                        const usedPercent = limit > 0 ? Math.min(100, Math.max(0, (Math.abs(val) / limit) * 100)) : 0;
+                        return `<article class="account-card credit clickable" onclick="window.app.openAccountDetail('${credit.name}')">
+                            <div class="account-card__name">${credit.name} (���: ${limit})</div>
+                            <div class="account-card__amount negative">${fmtCurrency(val)}</div>
+                            <div class="credit-bar"><div class="credit-bar__fill" style="width:${usedPercent}%"></div></div>
+                        </article>`;
+                    }).join('');
+                }
+                grid.innerHTML = html;
+            }
+
+            // ���������?'            const loanGrid = document.getElementById('loan-stats-grid');
+            if (loanGrid) {
+                const loanStats = window.store.getLoanStats();
+                const loanTargets = Object.keys(loanStats);
+
+                if (loanTargets.length === 0) {
+                    loanGrid.innerHTML = `<div style="color:var(--text-muted);font-size:0.875rem;grid-column:1/-1;">���޽��������??</div>`;
+                } else {
+                    loanGrid.innerHTML = loanTargets.map(target => {
+                        const { net } = loanStats[target];
+                        const cls = net >= 0 ? 'positive' : 'negative';
+                        const label = net >= 0 ? '�Է�Ƿ��' : '��Ƿ�Է�';
+                        return `<article class="account-card clickable" onclick="window.app.openAccountDetail('${target}', 'loan')">
+                            <div class="account-card__name">${target} (${label})</div>
+                            <div class="account-card__amount ${cls}">${fmtCurrency(Math.abs(net))}</div>
+                        </article>`;
+                    }).join('');
+                }
+            }
+
+            // �ڳ�������
+            const formGrid = document.getElementById('balance-form-grid');
+            if (formGrid) {
+                formGrid.innerHTML = enums.ACCOUNTS.map(acc => `
+                    <div class="form-group">
+                        <label for="init-bal-${acc}">${acc}</label>
+                        <input type="number" id="init-bal-${acc}" data-account="${acc}"
+                               value="${initBalances[acc] || 0}" step="0.01">
+                    </div>`).join('');
+            }
+        } catch (e) {
+            console.error('[App.renderAssetsPage]', e);
+        }
+    };
+
+    // ���� Ԥ����� V7 Dashboard ����������������������������������
+    const renderBudgetPage = () => {
+        try {
+            const monthStr = _currentMonth;
+            const budgetData = window.store.getBudget(monthStr);
+            const enums = window.store.getEnums();
+            const spentStats = window.store.getCategoryStats(monthStr);
+
+            // 1. ������������
+            const totalSpent = Object.values(spentStats).reduce((a, b) => a + b, 0);
+            const monthlyLimit = budgetData.total || window.store.getBudget().monthlyTarget || 0;
+            
+            // ����֧����?'            const rigidCats = enums.TYPES['֧��'].filter(c => c.type === 'rigid');
+            const totalRigidSpent = rigidCats.reduce((sum, c) => sum + (spentStats[c.name] || 0), 0);
+            const totalRigidAllocated = (budgetData.allocations || [])
+                .filter(a => rigidCats.some(rc => rc.name === a.categoryName))
+                .reduce((sum, a) => sum + a.allocated, 0);
+
+            // ���Կ�����??= �¶��ܶ� - ����Ԥ??- ���ý�Ԥ??- �ѻ���?'            const sinkingReserved = budgetData.rollover || 0; 
+            const elasticSpent = Object.keys(spentStats)
+                .filter(name => enums.TYPES['֧��'].find(c => c.name === name && c.type === 'elastic'))
+                .reduce((sum, name) => sum + spentStats[name], 0);
+            
+            const elasticBalance = Math.max(0, monthlyLimit - totalRigidAllocated - sinkingReserved - elasticSpent);
+
+            // 2. ���¶����������� (Mini Gauge)
+            const calcScoreV7 = (spent, limit) => {
+                if (limit <= 0) return { score: 0, color: '#6b7280' };
+                const pct = spent / limit;
+                if (pct < 0.5) return { score: Math.round(90 + (1 - pct / 0.5) * 10), color: '#22c55e' };
+                if (pct < 0.8) return { score: Math.round(75 + (1 - (pct - 0.5) / 0.3) * 14), color: '#3b82f6' };
+                if (pct <= 1.0) return { score: Math.round(60 + (1 - (pct - 0.8) / 0.2) * 14), color: '#f59e0b' };
+                return { score: Math.max(0, Math.round(60 - (pct - 1.0) * 60)), color: '#ef4444' };
+            };
+
+            const { score, color } = calcScoreV7(totalSpent, monthlyLimit);
+            const fillEl = document.getElementById('dashboard-health-fill');
+            const scoreEl = document.getElementById('dashboard-health-score');
+            if (fillEl) {
+                const offset = 125.6 - (score / 100) * 125.6;
+                fillEl.style.strokeDashoffset = offset;
+                fillEl.style.stroke = color;
+            }
+            if (scoreEl) {
+                scoreEl.textContent = score;
+                scoreEl.style.fill = color;
+            }
+
+            // ���µ��������?'            const elasticEl = document.getElementById('dashboard-elastic-val');
+            if (elasticEl) elasticEl.textContent = fmtCurrency(elasticBalance);
+
+            // ������û���κ���ЧԤ�����ݣ�����??���޸�������ʱ�������������ԵĴ�UI��������
+            const budgetSection = document.getElementById('page-budget');
+            let emptyStateEl = document.getElementById('budget-empty-state');
+            if (!emptyStateEl) {
+                emptyStateEl = document.createElement('div');
+                emptyStateEl.id = 'budget-empty-state';
+                emptyStateEl.className = 'glass text-center';
+                emptyStateEl.style.cssText = 'padding: 4rem 1rem; margin-top: 1rem; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1rem; border: 2px dashed var(--border-color);';
+                emptyStateEl.innerHTML = `
+                    <i class="fa-solid fa-file-invoice-dollar" style="font-size: 3rem; color: var(--text-muted);"></i>
+                    <h3 style="color: var(--color-primary)">������δ����Ԥ��</h3>
+                    <p style="color: var(--text-sub); margin-bottom: 1rem;">�����Ĺ滮����Ǯ�ĵ�һ������Ҫ��ÿһ��Ǯ���µ׶���֪ȥ��Ŷ��</p>
+                    <button class="btn btn--primary" onclick="window.app.openBudgetWizard()" style="font-size: 1.1rem; padding: 0.8rem 2rem; border-radius: 999px;">
+                        <i class="fa-solid fa-wand-magic-sparkles"></i> ������??${monthStr} ��Ԥ���?'                    </button>
+                `;
+                if (budgetSection) budgetSection.appendChild(emptyStateEl);
+            }
+
+            const isNoBudget = (monthlyLimit === 0 && budgetData.rollover === 0 && (budgetData.allocations||[]).length === 0);
+            
+            // �л�չʾ״?'            const allDashPanels = budgetSection ? budgetSection.querySelectorAll('.budget-dashboard-top, .high-risk-zone, .budget-bottom-grid') : [];
+            if (isNoBudget) {
+                emptyStateEl.hidden = false;
+                allDashPanels.forEach(p => p.style.display = 'none');
+            } else {
+                emptyStateEl.hidden = true;
+                allDashPanels.forEach(p => p.style.display = '');
+            }
+
+            // 3. ��ΣԤ��?'            const riskList = document.getElementById('dashboard-high-risk-list');
+            if (riskList) {
+                const highRiskCats = enums.TYPES['֧��'].filter(c => c.type === 'elastic' && c.isHighRisk);
+                riskList.innerHTML = highRiskCats.map(c => {
+                    const spent = spentStats[c.name] || 0;
+                    const allocated = (budgetData.allocations || []).find(a => a.categoryName === c.name)?.allocated || (monthlyLimit / 10);
+                    const pct = Math.min(100, Math.round((spent / (allocated || 1)) * 100));
+                    let barColor = '#22c55e';
+                    if (pct > 80) barColor = '#ef4444';
+                    else if (pct > 50) barColor = '#f59e0b';
+
+                    return `
+                    <div class="risk-item">
+                        <div class="risk-header">
+                            <span>${c.name}</span>
+                            <span style="color:${barColor}">${pct}%</span>
+                        </div>
+                        <div class="risk-bar-bg">
+                            <div class="risk-bar-fill" style="width:${pct}%; background:${barColor}"></div>
+                        </div>
+                        <div class="risk-footer" style="font-size:0.7rem; color:var(--text-muted); text-align:right">
+                            ${fmtCurrency(spent)} / ${fmtCurrency(allocated)}
+                        </div>
+                    </div>`;
+                }).join('');
+            }
+
+            // 4. ����֧����?'            const rigidList = document.getElementById('dashboard-rigid-list');
+            const rigidTotalEl = document.getElementById('dashboard-rigid-total');
+            if (rigidList) {
+                rigidList.innerHTML = rigidCats.map(c => {
+                    const spent = spentStats[c.name] || 0;
+                    return `
+                    <div class="rigid-item">
+                        <span>${c.name}</span>
+                        <span class="${spent > 0 ? 'text-income' : ''}">${spent > 0 ? '??��֧??' : '??����??'}${fmtCurrency(spent)}</span>
+                    </div>`;
+                }).join('');
+                if (rigidTotalEl) rigidTotalEl.textContent = fmtCurrency(totalRigidAllocated);
+            }
+
+            // 5. ��Ը���뱸��?'            const sinkingList = document.getElementById('dashboard-sinking-list');
+            if (sinkingList) {
+                const wishes = window.store.getWishes();
+                
+                let cardsHtml = '';
+                if (wishes.length > 0) {
+                    cardsHtml = wishes.map(w => `
+                    <div class="sinking-card">
+                        <div class="sinking-icon"><i class="fa-solid ${w.icon || 'fa-piggy-bank'}"></i></div>
+                        <span class="sinking-name">${w.name}</span>
+                        <div class="sinking-progress">${Math.round(w.current/(w.target||1)*100)}% (${fmtCurrency(w.current)} / ${fmtCurrency(w.target)})</div>
+                    </div>`).join('');
+                } else {
+                    cardsHtml = `<div style="grid-column: 1/-1; text-align: center; color: var(--text-muted); padding: 1.5rem; font-size: 0.85rem; border: 1px dashed var(--border-color); border-radius: var(--radius-md);">���������κ���Ը��Ŀ?</div>`;
+                }
+
+                sinkingList.innerHTML = `
+                    <div style="grid-column: 1/-1; display:flex; justify-content: flex-end; margin-bottom: -0.5rem;">
+                        <button class="btn btn--secondary btn--sm" onclick="window.app.promptAddWish()"><i class="fa-solid fa-plus"></i> ������ԸĿ��</button>
+                    </div>
+                    ${cardsHtml}
+                `;
+            }
+        } catch (e) {
+            console.error('[App.renderBudgetPageV7]', e);
+        }
+    };
+
+    // ���� Ԥ�����߼� ����
+    let _wizardStep = 1;
+    const openBudgetWizard = () => {
+        _wizardStep = 1;
+        updateWizardUI();
+        document.getElementById('budget-wizard-modal').hidden = false;
+        
+        const rigidContainer = document.getElementById('wiz-rigid-inputs');
+        const enums = window.store.getEnums();
+        const rigidCats = enums.TYPES['֧��'].filter(c => c.type === 'rigid');
+        rigidContainer.innerHTML = rigidCats.map(c => `
+            <div class="form-group" style="margin-bottom:10px">
+                <label style="font-size:0.8rem">${c.name} (ÿ��Ԥ��)</label>
+                <input type="number" class="form-control wiz-rigid-val" data-name="${c.name}" placeholder="? 0.00">
+            </div>
+        `).join('');
+    };
+
+    const updateWizardUI = () => {
+        for (let i = 1; i <= 4; i++) {
+            const el = document.getElementById(`wizard-step-${i}`);
+            if (el) el.hidden = (i !== _wizardStep);
+            const dots = document.querySelectorAll('.step-indicator .dot');
+            if (dots[i-1]) dots[i-1].classList.toggle('active', i === _wizardStep);
+        }
+        const prevBtn = document.getElementById('wiz-prev-btn');
+        const nextBtn = document.getElementById('wiz-next-btn');
+        if (prevBtn) prevBtn.hidden = (_wizardStep === 1);
+        if (nextBtn) nextBtn.textContent = (_wizardStep === 4 ? '������?? : '��һ?');
+    };
+
+    const initBudgetWizard = () => {
+        const nextBtn = document.getElementById('wiz-next-btn');
+        const prevBtn = document.getElementById('wiz-prev-btn');
+        if (!nextBtn || !prevBtn) return;
+
+        nextBtn.addEventListener('click', () => {
+            if (_wizardStep < 4) {
+                _wizardStep++;
+                if (_wizardStep === 4) calculateWizResult();
+                updateWizardUI();
+            } else {
+                saveWizBudget();
+            }
+        });
+
+        prevBtn.addEventListener('click', () => {
+            if (_wizardStep > 1) {
+                _wizardStep--;
+                updateWizardUI();
+            }
+        });
+    };
+
+    const calculateWizResult = () => {
+        const income = parseFloat(document.getElementById('wiz-total-income').value) || 0;
+        const sinking = parseFloat(document.getElementById('wiz-sinking-fund').value) || 0;
+        let rigidTotal = 0;
+        document.querySelectorAll('.wiz-rigid-val').forEach(input => {
+            rigidTotal += parseFloat(input.value) || 0;
+        });
+        const elasticExtra = Math.max(0, income - rigidTotal - sinking);
+        const resEl = document.getElementById('wiz-elastic-result');
+        if (resEl) resEl.textContent = fmtCurrency(elasticExtra);
+    };
+
+    const saveWizBudget = () => {
+        const income = parseFloat(document.getElementById('wiz-total-income').value) || 0;
+        const rollover = parseFloat(document.getElementById('wiz-sinking-fund').value) || 0;
+        const allocations = [];
+        document.querySelectorAll('.wiz-rigid-val').forEach(input => {
+            allocations.push({ categoryName: input.dataset.name, allocated: parseFloat(input.value) || 0 });
+        });
+        
+        window.store.setBudget(income, income * 12, {
+            month: _currentMonth,
+            total: income,
+            rollover: rollover,
+            allocations: allocations
+        });
+
+        const modal = document.getElementById('budget-wizard-modal');
+        if (modal) modal.hidden = true;
+        showToast('??Ԥ��滮����Ч������Ŷ~');
+        renderBudgetPage();
+    };
+
+    const checkRollover = () => {
+        const today = new Date();
+        const lastMonthKey = 'last_rollover_check';
+        const lastChecked = localStorage.getItem(lastMonthKey);
+        const thisMonth = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
+        
+        // ��Ϸ��������ڵ�??�ŵ�¼����������ʾ��Ҫ�����統ǰû������������ʾ��?'        if (lastChecked !== thisMonth) {
+            // ��ȡ����(���߼ٶ���??�ĵ��Խ�ת
+            const prevMonthDate = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+            const prevMonthStr = `${prevMonthDate.getFullYear()}-${String(prevMonthDate.getMonth() + 1).padStart(2, '0')}`;
+            
+            const prevBudget = window.store.getBudgetHistory(prevMonthStr);
+            // ����Ϊ����ʾ��ʾЧ��ʼ�յ���һ�����ֵ���������û�����ݣ�
+            let savedAmount = 0;
+            if (prevBudget && prevBudget.total > 0) {
+                 const spentStats = window.store.getCategoryStats(prevMonthStr);
+                 const totalSpent = Object.values(spentStats).reduce((a, b) => a + b, 0);
+                 savedAmount = prevBudget.total - totalSpent;
+            } else {
+                 savedAmount = Math.floor(Math.random()*1000 + 500);
+            }
+            
+            if (savedAmount > 0) {
+                const modal = document.getElementById('rollover-modal');
+                if (modal) {
+                    modal.hidden = false;
+                    // ��������ȷ�����ɶ���
+                    void modal.offsetWidth;
+                    modal.classList.add('active');
+                }
+                const msgEl = document.getElementById('rollover-msg');
+                if (msgEl) msgEl.textContent = `��ϲ������ȫ�ҹ�ͬŬ�����ɹ�ʡ�� ?${savedAmount} �ĵ���Ԥ�㣡��ѡ������ʽ��ȥ��`;
+                
+                // ������Ч (���ȫ������??confetti)
+                if (typeof confetti === 'function') {
+                    confetti({
+                        particleCount: 150,
+                        spread: 80,
+                        origin: { y: 0.6 },
+                        colors: ['#22c55e', '#3b82f6', '#f59e0b', '#eab308']
+                    });
+                }
+                
+                // �ݴ����Ǯ�����ã��� confirm ��ťʹ��
+                window._pendingRolloverAmount = savedAmount;
+            }
+            localStorage.setItem(lastMonthKey, thisMonth);
+        }
+    };
+
+    const confirmRollover = (target) => {
+        const modal = document.getElementById('rollover-modal');
+        if (modal) {
+            modal.classList.remove('active');
+            setTimeout(() => { modal.hidden = true; }, 250);
+        }
+        
+        const amount = window._pendingRolloverAmount || 0;
+        const currentMonthData = window.store.getBudget(_currentMonth);
+        
+        if (target === 'budget') { // ��ת������
+            const newTotal = (currentMonthData.total || 0) + amount;
+            window.store.setBudget(newTotal, newTotal * 12, {
+                ...currentMonthData,
+                total: newTotal
+            });
+            showToast(`? �ɹ���ת ?${amount} �����¿��ö��`, 'success');
+        } else { // ת����Ը��
+            // ���߼���ֱ�Ӽӵ���һ����Ը�����ʾ��;��
+            const wishes = window.store.getWishes();
+            if (wishes.length > 0) {
+                window.store.updateWish(wishes[0].id, amount);
+                showToast(`????${amount} �����ȫ��������Ը��?${wishes[0].name}������Ŀ�����һ����`, 'success');
+            } else {
+                showToast('��δ������Ը������תΪ��ת���ö�?', 'info');
+            }
+        }
+        
+        window._pendingRolloverAmount = 0;
+        renderBudgetPage();
+    };
+
+    const promptAddWish = () => {
+        const name = prompt('����������Ը�����ƣ����磺���¿��ֻ�����');
+        if (!name || !name.trim()) return;
+        const target = prompt('Ŀ�����Ƕ��٣�', '5000');
+        if (!target || isNaN(target) || Number(target) <= 0) {
+            showToast('����ʽ����ȷ����Ը����ʧ��', 'error');
+            return;
+        }
+        window.store.addWish({
+            name: name.trim(),
+            target: parseFloat(target),
+            current: 0,
+            icon: 'fa-star'
+        });
+        showToast('����Ը�����ɹ���', 'success');
+        renderBudgetPage();
+    };
+
+    const checkHighRiskAlerts = (tx) => {
+        if (tx.category !== '֧��') return;
+        const enums = window.store.getEnums();
+        const cat = enums.TYPES['֧��'].find(c => c.name === tx.type);
+        if (!cat || !cat.isHighRisk) return;
+
+        const spentStats = window.store.getCategoryStats(_currentMonth);
+        const spent = spentStats[cat.name] || 0;
+        const budgetData = window.store.getBudget(_currentMonth);
+        const allocated = (budgetData.allocations || []).find(a => a.categoryName === cat.name)?.allocated || 2000;
+
+        if (spent > allocated * (cat.alertThreshold || 0.8)) {
+            const msg = cat.alertMessage || `${cat.name} ��ȿ���������ע�����Ŷ~`;
+            showToast(msg, 'warning');
+        }
+    };
+
+
+    // ���� ��������??����������������������������������������������������������������
+    const renderAnalyticsPage = () => {
+        if (window.chartManager) {
+            window.chartManager.renderAnalytics();
+        }
+    };
+
+    // ���� ����??��������������������������������������������������������������������
+    const renderSettingsPage = () => {
+        const enums = window.store.getEnums();
+        const memColors = enums.memberColors || {};
+        const accOwners = enums.accountOwners || {};
+        const ownerOptions = ['��ͬ', ...enums.MEMBERS];
+
+        const renderTags = (containerId, items, type, subCategory = null) => {
+            const container = document.getElementById(containerId);
+            if (!container) return;
+
+            container.innerHTML = items.map(item => {
+                const isObj = typeof item === 'object';
+                const name = isObj ? item.name : item;
+                const limitTxt = isObj ? ` (���: ${item.limit})` : '';
+                
+                let extraUI = '';
+                if (type === 'member') {
+                    const hue = memColors[name] || 210;
+                    extraUI = `<div class="pill-ctrl" title="ɫ��: ${hue}"><input type="range" min="0" max="360" value="${hue}" onchange="window.store.setMemberColor('${name}', this.value); window.app.renderDynamicSelects();"></div>`;
+                } else if (type === 'account' || type === 'credit') {
+                    const currentOwner = accOwners[name] || '��ͬ';
+                    const opts = ownerOptions.map(o => `<option value="${o}" ${currentOwner === o ? 'selected' : ''}>${o}</option>`).join('');
+                    extraUI = `<select onchange="window.store.setAccountOwner('${name}', this.value)">${opts}</select>`;
+                }
+
+                const cardStyle = type === 'member' 
+                    ? `border-bottom: 2px solid hsl(${memColors[name] || 210}, 80%, 50%);` 
+                    : '';
+
+                return `
+                <div class="settings-tag-pill" style="${cardStyle}" title="˫������??
+                     ondblclick="if(event.target.tagName !== 'INPUT' && event.target.tagName !== 'SELECT') window.app.renameSetting('${type}', '${name}', '${subCategory || ''}')">
+                    <span class="pill-name">${name}${limitTxt}</span>
+                    ${extraUI}
+                    <button type="button" class="btn-del" onclick="event.stopPropagation(); window.app.removeSetting('${type}', '${name}', '${subCategory || ''}')">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
+                </div>`;
+            }).join('');
+        };
+
+        renderTags('settings-accounts', enums.ACCOUNTS, 'account');
+        renderTags('settings-credit-accounts', enums.CREDIT_ACCOUNTS, 'credit');
+        renderTags('settings-members', enums.MEMBERS, 'member');
+
+        const catSelect = document.getElementById('settings-category-select');
+        if (catSelect) {
+            const currentCat = catSelect.value;
+            renderTags('settings-types', enums.TYPES[currentCat] || [], 'type', currentCat);
+            catSelect.onchange = () => renderSettingsPage();
+        }
+
+        const tagPool = document.getElementById('settings-tags-pool');
+        if (tagPool) {
+            const tags = enums.TAGS || [];
+            tagPool.innerHTML = tags.length === 0
+                ? '<span style="color:var(--text-muted);font-size:0.85rem">���ޱ�ǩ</span>'
+                : tags.map(tag => `
+                <div class="settings-tag-pill">
+                    <span class="pill-name">${tag}</span>
+                    <button type="button" class="btn-del" onclick="window.app.removeSetting('tag', '${tag}', '')">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
+                </div>
+            `).join('');
+        }
+    };
+
+    // ���� ����/ɾ������??��¶��ȫ��) ������������������������������
+    const addSetting = (type) => {
+        try {
+            let val, success = false;
+            if (type === 'account') {
+                val = document.getElementById('new-account-input').value;
+                success = window.store.addAccount(val);
+                if (success) document.getElementById('new-account-input').value = '';
+            } else if (type === 'credit') {
+                val = document.getElementById('new-credit-input').value;
+                let limit = document.getElementById('new-credit-limit-input')?.value || 0;
+                success = window.store.addCreditAccount(val, limit);
+                if (success) {
+                    document.getElementById('new-credit-input').value = '';
+                    if (document.getElementById('new-credit-limit-input')) document.getElementById('new-credit-limit-input').value = '';
+                }
+            } else if (type === 'member') {
+                val = document.getElementById('new-member-input').value;
+                success = window.store.addMember(val);
+                if (success) document.getElementById('new-member-input').value = '';
+            } else if (type === 'type') {
+                val = document.getElementById('new-type-input').value;
+                const cat = document.getElementById('settings-category-select').value;
+                success = window.store.addType(cat, val);
+                if (success) document.getElementById('new-type-input').value = '';
+            } else if (type === 'tag') {
+                val = document.getElementById('new-tag-input').value;
+                success = window.store.addTag(val);
+                if (success) document.getElementById('new-tag-input').value = '';
+            }
+            if (!val || !val.trim()) return;
+            showToast(success ? '���ӳɹ�' : '�����Ѵ��ڻ�Ϊ��', success ? 'success' : 'error');
+            renderSettingsPage();
+            renderDynamicSelects();
+            renderAssetsPage(); // ������ˢ���ʲ���Ƭ
+        } catch (e) { console.error(e); }
+    };
+
+    const renameSetting = (type, oldName, subCategory) => {
+        let newName, cleanName, success = false;
+
+        if (type === 'credit') {
+            const curAcc = window.store.getEnums().CREDIT_ACCOUNTS.find(c => c.name === oldName) || {};
+            newName = prompt(`�������޸ĺ�����ÿ�/����˻����ƣ�\nԭ��: ${oldName}`, oldName);
+            if (newName === null) return;
+            const newLimit = prompt(`�������޸ĺ�������Ŷ�ȣ���ǰ���: ${curAcc.limit || 0}����`, curAcc.limit || 0);
+            if (newLimit === null) return;
+            cleanName = newName.trim();
+            if (cleanName === '' && !newLimit) return;
+            success = window.store.renameCreditAccount(oldName, cleanName, newLimit);
+        } else {
+            newName = prompt(`�������޸ĺ�����ƣ�ԭ��: ${oldName}����\nע�⣺�⽫ͬ������������ʷ�˵����漰�����Ƶļ�¼��`, oldName);
+            if (!newName || newName.trim() === '' || newName === oldName) return;
+            cleanName = newName.trim();
+
+            if (type === 'account') {
+                success = window.store.renameAccount(oldName, cleanName);
+            } else if (type === 'member') {
+                success = window.store.renameMember(oldName, cleanName);
+            } else if (type === 'type') {
+                success = window.store.renameType(subCategory, oldName, cleanName);
+            }
+        }
+
+        if (success) {
+            showToast('�޸��ѱ��棬��ʷ�������Զ�����', 'success');
+            renderSettingsPage();
+            renderDynamicSelects();
+            renderAssetsPage(); // ������ͬ���ʲ�ҳ��Ƭ����
+        } else {
+            showToast('�޸�ʧ�ܣ����ƿ����Ѵ��ڻ�Ϊ?', 'error');
+        }
+    };
+
+    let _migrationContext = null;
+
+    const openMigrationModal = (type, item, subCategory) => {
+        _migrationContext = { type, item, subCategory };
+        const oldNameEl = document.getElementById('migration-old-name');
+        if (oldNameEl) oldNameEl.textContent = item;
+
+        const enums = window.store.getEnums();
+        let options = [];
+        if (type === 'account') options = enums.ACCOUNTS;
+        else if (type === 'member') options = enums.MEMBERS;
+        else if (type === 'type') options = enums.TYPES[subCategory] || [];
+
+        options = options.filter(o => o !== item);
+
+        const select = document.getElementById('migration-new-select');
+        const confirmBtn = document.getElementById('btn-confirm-migration');
+        if (!select || !confirmBtn) return;
+
+        if (options.length === 0) {
+            select.innerHTML = `<option value="">û�п��滻ѡ������½�һ��������</option>`;
+            confirmBtn.disabled = true;
+        } else {
+            select.innerHTML = options.map(o => `<option value="${o}">${o}</option>`).join('');
+            confirmBtn.disabled = false;
+        }
+
+        const modal = document.getElementById('migration-modal');
+        modal.hidden = false;
+        void modal.offsetWidth;
+        modal.classList.add('active');
+    };
+
+    const closeMigrationModal = () => {
+        const modal = document.getElementById('migration-modal');
+        if (!modal) return;
+        modal.classList.remove('active');
+        setTimeout(() => { modal.hidden = true; _migrationContext = null; }, 250);
+    };
+
+    const confirmMigration = () => {
+        if (!_migrationContext) return;
+        const newVal = document.getElementById('migration-new-select').value;
+        if (!newVal) return showToast('����ѡ��һ��Ŀ?', 'error');
+
+        const { type, item, subCategory } = _migrationContext;
+        window.store.migrateTransactions(type, item, newVal, subCategory);
+
+        if (type === 'account') window.store.removeAccount(item);
+        if (type === 'member') window.store.removeMember(item);
+        if (type === 'type') window.store.removeType(subCategory, item);
+
+        showToast('�����Ѱ�ȫת�Ʋ�ɾ��!', 'success');
+        closeMigrationModal();
+        renderSettingsPage();
+        renderDynamicSelects();
+        renderAssetsPage(); // �������Ƴ������õ��ʲ���Ƭ
+    };
+
+    const removeSetting = (type, item, subCategory) => {
+        // ��ǩ����������飬ֱ��ɾ��
+        if (type === 'tag') {
+            if (!confirm(`ȷ��ɾ����ǩ?${item}����`)) return;
+            window.store.removeTag(item);
+            showToast('��ǩ��ɾ?', 'success');
+            renderSettingsPage();
+            renderTagsPool();
+            return;
+        }
+
+        // ����Ƿ��й�������
+        const txs = window.store.getTransactions({});
+        const hasDependency = txs.some(tx => {
+            if (type === 'account') return tx.account === item;
+            if (type === 'member') return tx.member === item;
+            if (type === 'type') return tx.type === item && (!subCategory || tx.category === subCategory);
+            return false;
+        });
+
+        if (hasDependency) {
+            openMigrationModal(type, item, subCategory);
+            return;
+        }
+
+        if (!confirm(`ȷ��ֱ��ɾ�� [${item}] ��`)) return;
+        if (type === 'account') window.store.removeAccount(item);
+        if (type === 'member') window.store.removeMember(item);
+        if (type === 'type') window.store.removeType(subCategory, item);
+        showToast('��ֱ��ɾ?', 'success');
+        renderSettingsPage();
+        renderDynamicSelects();
+        renderAssetsPage(); // ����
+    };
+
+    const resetSettings = () => {
+        if (!confirm('ȷ��Ҫ�ָ�����Ĭ�ϵķ��ࡢ�˻��ͳ�Ա�𣿣���Ӱ�������˱�����!?')) return;
+        window.store.resetEnums();
+        showToast('�ѻָ�Ĭ����?', 'success');
+        renderSettingsPage();
+        renderDynamicSelects();
+        renderAssetsPage(); // ������ȫ�������ʲ���ͼ
+    };
+
+    // ���� ������������ ������������������������������������������������������������
+    const updateTypeOptions = (category) => {
+        const enums = window.store.getEnums();
+        const types = enums.TYPES[category] || [];
+        const select = document.getElementById('tx-type');
+        if (!select) return;
+        select.innerHTML = types.map(t => {
+            const v = (typeof t === 'object' && t !== null) ? t.name : t;
+            return `<option value="${v}">${v}</option>`;
+        }).join('');
+    };
+
+    // ���� �����ύ ��������������������������������������������������������������������
+    const onFormSubmit = (e) => {
+        e.preventDefault();
+        const errorEl = document.getElementById('form-error');
+
+        try {
+            const form = e.target;
+            const category = document.getElementById('tx-category').value;
+            const date = document.getElementById('tx-date').value;
+            const amount = parseFloat(document.getElementById('tx-amount').value);
+            const note = document.getElementById('tx-note').value;
+
+            let type, operator, beneficiary, account, transferFrom, transferTo, loanTarget;
+
+            if (category === '��ת') {
+                type = 'TRANSFER';
+                transferFrom = document.getElementById('tx-transfer-from').value;
+                transferTo = document.getElementById('tx-transfer-to').value;
+                if (!transferFrom || !transferTo || transferFrom === transferTo) {
+                    showFormError('ת����ת���˻�������д�Ҳ�����ͬ');
+                    return;
+                }
+            } else {
+                type = document.getElementById('tx-type').value;
+                operator = document.getElementById('global-operator').value;
+                account = document.getElementById('tx-account').value;
+                if (!type || !operator || !account) {
+                    showFormError('����д���������͡������˺���?');
+                    return;
+                }
+
+                if (category === '֧��') {
+                    beneficiary = document.getElementById('tx-beneficiary').value;
+                } else if (category === '���') {
+                    loanTarget = document.getElementById('tx-loan-target').value;
+                    if (!loanTarget) {
+                        showFormError('�����������д�ⲿ�������');
+                        return;
+                    }
+                }
+            }
+
+            if (!date || !amount || amount <= 0) {
+                showFormError('����д���������ںͺϷ���?');
+                return;
+            }
+
+            if (errorEl) errorEl.hidden = true;
+
+            // ��ȡ��ǩ����
+            const tagsHidden = document.getElementById('tx-tags');
+            const selectedTags = tagsHidden ? (tagsHidden.value ? tagsHidden.value.split('|') : []) : [];
+
+            const txData = { category, date, amount, note, type, operator, beneficiary, account, transferFrom, transferTo, loanTarget, tags: selectedTags };
+            window.store.addTransaction(txData);
+            if (category === '֧��') checkHighRiskAlerts(txData);
+            showToast('���˳ɹ�!', 'success');
+
+            // �ύ��ť��˸����
+            const submitBtn = document.querySelector('.tx-submit-btn');
+            if (submitBtn) {
+                submitBtn.classList.add('submit-flash');
+                setTimeout(() => submitBtn.classList.remove('submit-flash'), 600);
+            }
+
+            // ���ñ����ֶ�
+            document.getElementById('tx-amount').value = '';
+            document.getElementById('tx-note').value = '';
+            if (document.getElementById('tx-loan-target')) document.getElementById('tx-loan-target').value = '';
+
+            // ���ñ�ǩ״̬
+            if (tagsHidden) tagsHidden.value = '';
+            document.querySelectorAll('.tx-tag-pill.active').forEach(el => el.classList.remove('active'));
+
+            // ����ˢ�� datalist �Ա�������ʾ���µĽ������
+            renderDynamicSelects();
+            document.getElementById('tx-amount').focus();
+
+        } catch (err) {
+            console.error('[App.onFormSubmit]', err);
+            // ������ʾ�����ҵ�������ʾ���磺���㣩
+            showFormError(err.message || '����ʧ�ܣ�������');
+        }
+    };
+
+    const showFormError = (msg) => {
+        const errorEl = document.getElementById('form-error');
+        if (!errorEl) return;
+        errorEl.textContent = msg;
+        errorEl.hidden = false;
+    };
+
+    // ���� V6 ��������ҳ??��������������������������������������������������������������������
+    const renderRenqingPage = () => {
+        try {
+            const contactFilter = document.getElementById('rq-filter-contact')?.value || '';
+            const records = window.store.getRenqing(contactFilter ? { contactName: contactFilter } : {});
+            const allRecords = window.store.getRenqing();
+
+            // ��ȡΨһ�������¼�
+            const contacts = [...new Set(allRecords.map(r => r.contactName))].sort();
+            const events = [...new Set(allRecords.map(r => r.eventName))].sort();
+
+            // ��������ɸѡ����
+            const filterEl = document.getElementById('rq-filter-contact');
+            if (filterEl) {
+                filterEl.innerHTML = '<option value="">���������������󡪡�</option>' +
+                    contacts.map(c => `<option value="${c}" ${c === contactFilter ? 'selected' : ''}>${c}</option>`).join('');
+            }
+
+            // ���� datalist (��������������ʾ)
+            const cListEl = document.getElementById('rq-contact-list');
+            if (cListEl) cListEl.innerHTML = contacts.map(c => `<option value="${c}"></option>`).join('');
+            const eListEl = document.getElementById('rq-event-list');
+            if (eListEl) eListEl.innerHTML = events.map(e => `<option value="${e}"></option>`).join('');
+
+            // ����ͳ��
+            const totalOut = allRecords.filter(r => r.direction === '���ͳ�').reduce((s, r) => s + r.amount, 0);
+            const totalIn = allRecords.filter(r => r.direction === '����?').reduce((s, r) => s + r.amount, 0);
+            const unsettled = allRecords.filter(r => !r.settled).length;
+            const summaryEl = document.getElementById('rq-summary-row');
+            if (summaryEl) {
+                summaryEl.innerHTML = `
+                    <div class="rq-stat-badge rq-out"><i class="fa-solid fa-arrow-up-right-from-square"></i><span>�ͳ�</span><strong>${fmtCurrency(totalOut)}</strong></div>
+                    <div class="rq-stat-badge rq-in"><i class="fa-solid fa-arrow-down-left"></i><span>�յ�</span><strong>${fmtCurrency(totalIn)}</strong></div>
+                    <div class="rq-stat-badge rq-net ${totalIn - totalOut >= 0 ? 'pos' : 'neg'}"><i class="fa-solid fa-scale-balanced"></i><span>����</span><strong>${fmtCurrency(totalIn - totalOut)}</strong></div>
+                    <div class="rq-stat-badge"><i class="fa-regular fa-clock"></i><span>δ����</span><strong>${unsettled} ??/strong></div>
+                `;
+            }
+
+            // ̨���б�
+            const listEl = document.getElementById('rq-list');
+            if (!listEl) return;
+            if (records.length === 0) {
+                listEl.innerHTML = `<div class="empty-state"><i class="fa-solid fa-gift"></i><p>���������¼</p></div>`;
+                return;
+            }
+            listEl.innerHTML = records.map(r => `
+                <div class="rq-record-card ${r.settled ? 'settled' : ''}" data-id="${r.id}">
+                    <div class="rq-record-main">
+                        <div class="rq-record-who">
+                            <a href="javascript:void(0)" class="rq-contact rq-drill-link" onclick="window.app.openRqDetail('contactName', '${r.contactName}')"><i class="fa-regular fa-user" style="font-size:0.8em;opacity:0.6;margin-right:2px"></i>${r.contactName}</a>
+                            <a href="javascript:void(0)" class="rq-event rq-drill-link" onclick="window.app.openRqDetail('eventName', '${r.eventName}')"><i class="fa-regular fa-calendar-star" style="font-size:0.8em;opacity:0.6;margin-right:2px"></i>${r.eventName}</a>
+                            <span class="rq-date">${r.date}</span>
+                        </div>
+                        <div class="rq-record-meta">
+                            <span class="badge ${r.direction === '���ͳ�' ? 'badge--expense' : 'badge--income'}">${r.direction}</span>
+                            ${r.note ? `<span class="rq-note">${r.note}</span>` : ''}
+                        </div>
+                    </div>
+                    <div class="rq-record-right">
+                        <span class="rq-amount ${r.direction === '���ͳ�' ? 'text-expense' : 'text-income'}">${r.direction === '���ͳ�' ? '-' : '+'}${fmtCurrency(r.amount)}</span>
+                        <div class="rq-record-actions">
+                            <button class="btn btn--sm ${r.settled ? 'btn--secondary' : 'btn--primary'} rq-btn-settle" data-id="${r.id}" title="${r.settled ? '��������' : '��ǻ���'}">
+                                <i class="fa-solid ${r.settled ? 'fa-rotate-back' : 'fa-check'}"></i>
+                            </button>
+                            <button class="btn btn--sm rq-btn-delete" data-id="${r.id}" title="ɾ��" style="background:var(--color-expense-alpha);color:var(--color-expense)">
+                                <i class="fa-solid fa-trash"></i>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            `).join('');
+
+            // �¼�ί��
+            listEl.querySelectorAll('.rq-btn-settle').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const rec = window.store.getRenqing().find(r => r.id === btn.dataset.id);
+                    if (rec) {
+                        window.store.updateRenqing(btn.dataset.id, { settled: !rec.settled });
+                        renderRenqingPage();
+                    }
+                });
+            });
+            listEl.querySelectorAll('.rq-btn-delete').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    if (confirm('ȷ��ɾ�����������¼!')) {
+                        window.store.deleteRenqing(btn.dataset.id);
+                        renderRenqingPage();
+                    }
+                });
+            });
+        } catch (e) {
+            console.error('[App.renderRenqingPage]', e);
+        }
+    };
+
+    const onRenqingFormSubmit = (e) => {
+        e.preventDefault();
+        const errEl = document.getElementById('rq-form-error');
+        try {
+            const contactName = document.getElementById('rq-contact').value.trim();
+            const eventName = document.getElementById('rq-event').value.trim();
+            const date = document.getElementById('rq-date').value;
+            const direction = document.getElementById('rq-direction').value;
+            const amount = parseFloat(document.getElementById('rq-amount').value);
+            const note = document.getElementById('rq-note').value;
+
+            if (!contactName || !eventName || !date || !amount || amount <= 0) {
+                if (errEl) { errEl.textContent = '����д�������¼������ں���Ч���'; errEl.hidden = false; }
+                return;
+            }
+            if (errEl) errEl.hidden = true;
+
+            window.store.addRenqing({ contactName, eventName, date, direction, amount, note });
+            showToast(`�Ѽ�¼�� ${contactName} ����������`, 'success');
+
+            // ���ñ���
+            document.getElementById('rq-contact').value = '';
+            document.getElementById('rq-event').value = '';
+            document.getElementById('rq-amount').value = '';
+            document.getElementById('rq-note').value = '';
+
+            renderRenqingPage();
+        } catch (err) {
+            console.error('[App.onRenqingFormSubmit]', err);
+            if (errEl) { errEl.textContent = '����ʧ�ܣ�������'; errEl.hidden = false; }
+        }
+    };
+
+
+    const saveInitialBalances = () => {
+        try {
+            document.querySelectorAll('#balance-form-grid input[data-account]').forEach(input => {
+                window.store.setInitialBalance(input.dataset.account, input.value);
+            });
+            showToast('�ڳ�����ѱ��棡', 'success');
+            renderAssetsPage();
+        } catch (e) {
+            console.error('[App.saveInitialBalances]', e);
+            showToast('����ʧ��', 'error');
+        }
+    };
+
+    // ���� Ԥ�㱣�� ��������������������������������������������������������������������
+    const saveBudget = () => {
+        try {
+            const monthly = document.getElementById('budget-monthly').value;
+            const yearly = document.getElementById('budget-yearly').value;
+            window.store.setBudget(monthly, yearly);
+            showToast('Ԥ��Ŀ���ѱ��棡', 'success');
+            renderBudgetPage();
+        } catch (e) {
+            console.error('[App.saveBudget]', e);
+        }
+    };
+
+    // ���� Toast ֪ͨ��ȫ�ֱ�¶��excel.js��������������������
+    const showToast = (msg, type = 'info') => {
+        const container = document.getElementById('toast-container');
+        if (!container) return;
+
+        const toast = document.createElement('div');
+        const icons = { success: 'fa-circle-check', error: 'fa-circle-xmark', info: 'fa-circle-info' };
+        toast.className = `toast toast--${type}`;
+        toast.innerHTML = `<i class="fa-solid ${icons[type] || icons.info}" aria-hidden="true"></i><span>${msg}</span>`;
+        container.appendChild(toast);
+
+        setTimeout(() => {
+            toast.style.animation = `toastOut 200ms ease forwards`;
+            setTimeout(() => toast.remove(), 200);
+        }, 3500);
+    };
+    window.showToast = showToast;
+
+    // ���� ����������ȡ��ϸ (Modal) ��������������������������������������
+    const openRqDetail = (queryType, queryValue) => {
+        const modal = document.getElementById('rq-detail-modal');
+        const tbody = document.getElementById('rq-modal-tbody');
+        const summary = document.getElementById('rq-modal-summary');
+        const titleSpan = document.getElementById('rq-modal-title');
+        const subtitleP = document.getElementById('rq-modal-subtitle');
+        const iconI = document.getElementById('rq-modal-icon');
+        
+        if (!modal || !tbody) return;
+
+        // ��ȡ����������
+        const allRecords = window.store.getRenqing();
+        const records = allRecords.filter(r => r[queryType] === queryValue);
+        // ��ʱ�䵹��
+        records.sort((a, b) => new Date(b.date) - new Date(a.date));
+
+        // ��ͼ�����л�
+        if (queryType === 'contactName') {
+            titleSpan.textContent = '��TA��������?';
+            subtitleP.textContent = `����?${queryValue}`;
+            iconI.className = 'fa-solid fa-user-group';
+        } else {
+            titleSpan.textContent = '�¼�������?';
+            subtitleP.textContent = `��Ŀ?${queryValue}`;
+            iconI.className = 'fa-solid fa-calendar-star';
+        }
+
+        // ���ܽ��
+        const totalOut = records.filter(r => r.direction === '���ͳ�').reduce((s, r) => s + r.amount, 0);
+        const totalIn = records.filter(r => r.direction === '����?').reduce((s, r) => s + r.amount, 0);
+        const net = totalIn - totalOut;
+
+        summary.innerHTML = `
+            <div class="rq-md-stat"><span class="lbl"><i class="fa-solid fa-arrow-up-right-from-square" style="color:var(--color-expense)"></i>�ܼ��ͳ�</span><span class="val text-expense">${fmtCurrency(totalOut)}</span></div>
+            <div class="rq-md-stat"><span class="lbl"><i class="fa-solid fa-arrow-down-left" style="color:var(--color-income)"></i>�ܼ��յ�</span><span class="val text-income">${fmtCurrency(totalIn)}</span></div>
+            <div class="rq-md-stat" style="background:${net >= 0 ? 'var(--color-income-alpha)' : 'var(--color-expense-alpha)'};border-color:${net >= 0 ? 'var(--color-income)' : 'var(--color-expense)'}">
+                <span class="lbl" style="color:${net >= 0 ? 'var(--color-income)' : 'var(--color-expense)'}"><i class="fa-solid fa-scale-balanced"></i>������</span>
+                <span class="val" style="color:${net >= 0 ? 'var(--color-income)' : 'var(--color-expense)'}">${net >= 0 ? '+' : ''}${fmtCurrency(net)}</span>
+            </div>
+        `;
+
+        // ��Ⱦ����
+        if (records.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:2rem;">�޼�¼</td></tr>`;
+        } else {
+            tbody.innerHTML = records.map(r => `
+                <tr>
+                    <td style="white-space:nowrap;color:var(--text-sub);font-size:0.85rem">${r.date}</td>
+                    <td><strong>${r.contactName}</strong></td>
+                    <td>${r.eventName}</td>
+                    <td><span class="badge ${r.direction === '���ͳ�' ? 'badge--expense' : 'badge--income'}">${r.direction}</span></td>
+                    <td class="text-right ${r.direction === '���ͳ�' ? 'text-expense' : 'text-income'}">
+                        ${r.direction === '���ͳ�' ? '-' : '+'}${fmtCurrency(r.amount)}
+                        ${r.note ? `<div style="font-size:0.75rem;color:var(--text-muted);margin-top:2px;">${r.note}</div>` : ''}
+                    </td>
+                </tr>
+            `).join('');
+        }
+
+        modal.hidden = false;
+        modal.classList.add('active');
+        document.body.style.overflow = 'hidden';
+    };
+
+    const closeRqDetail = () => {
+        const modal = document.getElementById('rq-detail-modal');
+        if (modal) {
+            modal.hidden = true;
+            modal.classList.remove('active');
+            document.body.style.overflow = '';
+        }
+    };
+
+    // ��ģ̬��ر��¼�
+    document.getElementById('btn-close-rq-modal')?.addEventListener('click', closeRqDetail);
+    document.getElementById('rq-detail-modal')?.addEventListener('click', (e) => {
+        if (e.target.id === 'rq-detail-modal') closeRqDetail();
+    });
+
+    const toggleCalendarDate = (dateStr, forceAction = null) => {
+        if (forceAction === 'add') {
+            _selectedDates.add(dateStr);
+        } else if (forceAction === 'remove') {
+            _selectedDates.delete(dateStr);
+        } else {
+            if (_selectedDates.has(dateStr)) _selectedDates.delete(dateStr);
+            else _selectedDates.add(dateStr);
+        }
+        // ���� UI ״̬
+        const dayEl = document.querySelector(`.calendar-day[data-date="${dateStr}"]`);
+        if (dayEl) {
+            dayEl.classList.toggle('selected', _selectedDates.has(dateStr));
+        }
+    };
+
+    // ���� ������ϸ�б�����ػ� ������������������������
+    const renderCalendarDetail = () => {
+        const titleEl = document.getElementById('cal-detail-title');
+        const tbody = document.getElementById('cal-tx-tbody');
+        const summaryEl = document.getElementById('cal-tx-summary');
+        if (!tbody) return;
+
+        const memberFilter = document.getElementById('cal-filter-member')?.value || '';
+        const categoryFilter = document.getElementById('cal-filter-category')?.value || '';
+
+        const filters = { month: _calendarMonth };
+        if (memberFilter) filters.member = memberFilter;
+        if (categoryFilter) filters.category = categoryFilter;
+
+        let txs = window.store.getTransactions(filters);
+
+        const hasSelection = _selectedDates.size > 0;
+        if (hasSelection) {
+            txs = txs.filter(tx => _selectedDates.has(tx.date));
+        }
+
+        const label = hasSelection
+            ? `��ѡ�� ${_selectedDates.size} ����˵�`
+            : `${_calendarMonth} ����ȫ��`;
+        if (titleEl) titleEl.textContent = label;
+
+        if (txs.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="8" class="text-center" style="padding:2rem;color:var(--text-muted)">���޼�¼</td></tr>`;
+            if (summaryEl) summaryEl.textContent = '';
+            return;
+        }
+
+        tbody.innerHTML = txs.map(tx => {
+            const isIncome = tx.category === '����';
+            const isExpense = tx.category === '֧��';
+            const amountClass = isIncome ? 'text-income' : isExpense ? 'text-expense' : '';
+            const sign = isIncome ? '+' : isExpense ? '-' : '';
+            return `<tr>
+                <td>${tx.date}</td>
+                <td><span class="${getCategoryBadgeClass(tx.category)}">${tx.category}</span></td>
+                <td>${tx.type || '-'}</td>
+                <td>${tx.operator || tx.member || '-'}</td>
+                <td>${tx.account || (tx.transferFrom ? `${tx.transferFrom}?${tx.transferTo}` : '-')}</td>
+                <td style="max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${tx.note || '-'}</td>
+                <td class="text-right ${amountClass}"><strong>${sign}${fmtCurrency(tx.amount)}</strong></td>
+                <td class="text-center">
+                    <button class="btn-delete" data-delete-id="${tx.id}" aria-label="ɾ��"><i class="fa-solid fa-trash-can"></i></button>
+                </td>
+            </tr>`;
+        }).join('');
+
+        const totalIncome = txs.filter(t => t.category === '����').reduce((s, t) => s + t.amount, 0);
+        const totalExpense = txs.filter(t => t.category === '֧��').reduce((s, t) => s + t.amount, 0);
+        if (summaryEl) {
+            summaryEl.textContent = `??${txs.length} ??| ���� ${fmtCurrency(totalIncome)} | ֧�� ${fmtCurrency(totalExpense)} | ��?? ${fmtCurrency(totalIncome - totalExpense)}`;
+        }
+    };
+
+    // ??��?��עҳ�� ��������������������������������������������������������������������������������??(??6??7B&V?FW$f??W5vR????????G'????6??7BV?V????v??F?r??F??R?vWDV?V??????6??7Bf??tf??FW"??F??V?V?B?vWDV?V?V?D'??B?vf??W2?f??FW"?f??rr???f?VR??rs??????Z?XXRf??rz????Y????6??7Bf??u6V?V7B??F??V?V?B?vWDV?V?V?D'??B?vf??W2?f??FW"?f??rr?????b?f??u6V?V7BbbV?V???d??u2????6??7B7W'&V?B??f??u6V?V7B?f?VS??f??u6V?V7B???W$?D????s??F????f?VS??#?XZ??:?j~??????F????r??V?V???d??u2???b????F????f?VS??G?g??G?b????7W'&V?B??w6V?V7FVBr??rw??G?g????F?????????rr????��????h??X?nh??i?j~???Jnh?p??6??7B??f??vvVB??v??F?r??F??R?vWEG&??7F????????f??FW"?G????G??f??r????6??7Bf??FW&VB??f??tf??FW"????f??vvVB?f??FW"?G????G??f??r????f??tf??FW"??????f??vvVC??????k??i??k~��??'            const summaryGrid = document.getElementById('focus-summary-grid');
+            if (summaryGrid) {
+                const byFlag = {};
+                allFlagged.forEach(tx => {
+                    if (!byFlag[tx.flag]) byFlag[tx.flag] = { count: 0, total: 0 };
+                    byFlag[tx.flag].count++;
+                    byFlag[tx.flag].total += tx.amount;
+                });
+                summaryGrid.innerHTML = Object.entries(byFlag).map(([flag, data]) => `
+                    <article class="stat-card glass" style="cursor:pointer;" onclick="document.getElementById('focus-filter-flag').value='${flag}';window.app.renderFocusPage()">
+                        <div class="stat-card__icon"><i class="fa-solid fa-tag" style="color:var(--color-primary)"></i></div>
+                        <div class="stat-card__body">
+                            <h2 class="stat-card__label">${flag}</h2>
+                            <p class="stat-card__value" style="font-size:1.2rem">${fmtCurrency(data.total)}</p>
+                            <p style="font-size:0.8rem;color:var(--text-muted)">${data.count} ����??/p>
+                        </div>
+                    </article>`).join('');
+            }
+
+            // ��Ⱦ��ϸ����
+            const tbody = document.getElementById('focus-tx-tbody');
+            const summaryEl = document.getElementById('focus-tx-summary');
+            if (!tbody) return;
+
+            if (filtered.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="8" class="text-center" style="padding:2.5rem;color:var(--text-muted)"><i class="fa-solid fa-star" style="font-size:2rem;display:block;margin-bottom:.5rem;opacity:.3"></i>����?��ע��¼</td></tr>`;
+                if (summaryEl) summaryEl.textContent = '';
+                return;
+            }
+
+            tbody.innerHTML = filtered.sort((a, b) => new Date(b.date) - new Date(a.date)).map(tx => {
+                const isIncome = tx.category === '����';
+                const isExpense = tx.category === '֧��';
+                const amountClass = isIncome ? 'text-income' : isExpense ? 'text-expense' : '';
+                const sign = isIncome ? '+' : isExpense ? '-' : '';
+                return `<tr>
+                    <td>${tx.date}</td>
+                    <td><span class="${getCategoryBadgeClass(tx.category)}">${tx.category}</span></td>
+                    <td>${tx.type || '-'}</td>
+                    <td>${tx.operator || tx.member || '-'}</td>
+                    <td>${tx.account || (tx.transferFrom ? \`${tx.transferFrom}?${tx.transferTo}\` : '-')}</td>
+                    <td style="max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${tx.note || '-'}</td>
+                    <td><span class="badge badge--flag">${tx.flag}</span></td>
+                    <td class="text-right ${amountClass}"><strong>${sign}${fmtCurrency(tx.amount)}</strong></td>
+                    <td class="text-center">
+                        <button class="btn-delete" data-delete-id="${tx.id}" aria-label="ɾ��"><i class="fa-solid fa-trash-can"></i></button>
+                    </td>
+                </tr>`;
+            }).join('');
+
+            const totalIncome = filtered.filter(t => t.category === '����').reduce((s, t) => s + t.amount, 0);
+            const totalExpense = filtered.filter(t => t.category === '֧��').reduce((s, t) => s + t.amount, 0);
+            if (summaryEl) {
+                summaryEl.textContent = `??${filtered.length} ??| ���� ${fmtCurrency(totalIncome)} | ֧�� ${fmtCurrency(totalExpense)}`;
+            }
+
+            // �¼����
+            document.getElementById('focus-filter-flag')?.addEventListener('change', () => renderFocusPage());
+        } catch (e) {
+            console.error('[App.renderFocusPage]', e);
+        }
+    };
+    // ���� ����ʽ�̳���??������������������������������������������������������
+    const TUTORIAL_DATA = {
+        'basic': [
+            {
+                title: '��ӭʹ�ü�ͥ��֧����',
+                text: '����һ���ִ���˽�ܵļ�ͥ����������ߡ����������������׷��ÿһ��������֧��:',
+                media: '![��ӭ](file:///d:/YOUXI/jizhang/doc/screenshots/welcome.png)'
+            },
+            {
+                title: '�˻����ʲ���?',
+                text: '�ڡ��ʲ�������ҳ�棬����Կ������д����˻��������˻���ʵʱ���ࡣ���ʲ� = �ܴ��� - ����Ƿ��',
+                media: '![���ÿ�](file:///d:/YOUXI/jizhang/doc/screenshots/credit_logic.png)'
+            }
+        ],
+        'credit': [
+            {
+                title: '�����˻��߼�',
+                text: '�����˻��������ÿ������£�����ͨ�˻���ͬ�������ṩ����ȡ��������¼֧��ʱ���˻�����为���������Ƿ��',
+                media: '![���ÿ�](file:///d:/YOUXI/jizhang/doc/screenshots/credit_logic.png)'
+            }
+        ],
+        'family': [
+            {
+                title: '�������빲֧ͬ��',
+                text: '��¼֧��ʱ����ָ���������ˡ����������֧����ȫ�ҹ��õģ�����ˡ�����ѣ���������ѡ�񡰹�ͬ��',
+                media: '![��֧ͬ��](file:///d:/YOUXI/jizhang/doc/screenshots/family_share.png)'
+            }
+        ]
+    };
+
+    let _currentTutorial = null;
+    let _tutorialStep = 0;
+
+    const startTutorial = (topic) => {
+        if (!TUTORIAL_DATA[topic]) return;
+        _currentTutorial = TUTORIAL_DATA[topic];
+        _tutorialStep = 0;
+
+        const viewport = document.getElementById('tutorial-viewport');
+        if (viewport) {
+            viewport.hidden = false;
+            renderTutorialStep();
+        }
+    };
+
+    const stopTutorial = () => {
+        const viewport = document.getElementById('tutorial-viewport');
+        if (viewport) viewport.hidden = true;
+        _currentTutorial = null;
+    };
+
+    const renderTutorialStep = () => {
+        if (!_currentTutorial) return;
+        const step = _currentTutorial[_tutorialStep];
+
+        document.getElementById('tutorial-title').textContent = `${_tutorialStep + 1}/${_currentTutorial.length} - ${step.title}`;
+
+        // �����򵥵� markdown ͼƬ�﷨������ʾ
+        const mediaBox = document.getElementById('tutorial-media-box');
+        if (step.media && step.media.startsWith('![')) {
+            const url = step.media.match(/\((.*')\)/)[1];
+            mediaBox.innerHTML = `<img src="${url}" alt="�̳�ͼƬ">`;
+        } else {
+            mediaBox.innerHTML = '<div style="padding:2rem;color:var(--text-muted)">������ʾ?</div>';
+        }
+
+        document.getElementById('tutorial-text-box').innerHTML = `<h4>${step.title}</h4><p>${step.text}</p>`;
+
+        const prevBtn = document.getElementById('tutorial-prev-btn');
+        const nextBtn = document.getElementById('tutorial-next-btn');
+
+        prevBtn.disabled = _tutorialStep === 0;
+        nextBtn.textContent = _tutorialStep === _currentTutorial.length - 1 ? '���' : '��һ?';
+
+        prevBtn.onclick = () => {
+            if (_tutorialStep > 0) {
+                _tutorialStep--;
+                renderTutorialStep();
+            }
+        };
+
+        nextBtn.onclick = () => {
+            if (_tutorialStep < _currentTutorial.length - 1) {
+                _tutorialStep++;
+                renderTutorialStep();
+            } else {
+                stopTutorial();
+                showToast('��ϲ��������ɸ����?', 'success');
+            }
+        };
+    };
+
+    // ��¶Ϊȫ�������ռ��Ա� onclick ����
+    window.app = {
+        addSetting, removeSetting, renameSetting, resetSettings,
+        showDailyModal, closeDailyModal, renderCalendarDetail, renderFocusPage,
+        startTutorial, stopTutorial, openRqDetail, closeRqDetail,
+        openAccountDetail, closeAccountDetail,
+        openBudgetWizard, confirmRollover
+    };
+
+    // ���� ���� ��������������������������������������������������������������������������
+    document.addEventListener('DOMContentLoaded', init);
+
+    return { showToast };
+})();
+

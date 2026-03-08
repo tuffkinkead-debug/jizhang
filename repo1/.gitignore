@@ -1,0 +1,8 @@
+node_modules/
+.env
+.DS_Store
+*.log
+doc/
+
+# 这里的 doc 视情况，不过既然是进展文档，也可以不忽略，但我选择不忽略它让它上云
+!doc/

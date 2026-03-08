@@ -1,0 +1,871 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="FamFinance — 现代家庭收支记账系统，支持多成员、多账户、图表分析与Excel共享">
+    <title>FamFinance — 家庭记账系统</title>
+
+    <!-- 字体预连接 (Vercel: 避免阻塞渲染) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet"
+        href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&display=swap">
+
+    <!-- 图标 -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+    <!-- 样式 -->
+    <link rel="stylesheet" href="css/style.css">
+</head>
+
+<body>
+    <div class="app-layout" id="app">
+
+        <!-- ═══ 侧边栏 ═══ -->
+        <aside class="sidebar" role="navigation" aria-label="主导航">
+            <header class="sidebar__brand">
+                <div class="brand-icon" aria-hidden="true">
+                    <i class="fa-solid fa-coins"></i>
+                </div>
+                <div class="brand-text">
+                    <span class="brand-name">FamFinance</span>
+                    <span class="brand-tagline">家庭账本</span>
+                </div>
+            </header>
+
+            <nav class="sidebar__nav">
+                <a href="#" class="nav-item active" data-page="dashboard" aria-label="仪表盘">
+                    <i class="fa-solid fa-chart-pie" aria-hidden="true"></i>
+                    <span>仪表盘</span>
+                </a>
+                <a href="#" class="nav-item" data-page="calendar" aria-label="账本日历">
+                    <i class="fa-regular fa-calendar-days" aria-hidden="true"></i>
+                    <span>账本日历</span>
+                </a>
+                <a href="#" class="nav-item" data-page="assets" aria-label="资产管理">
+                    <i class="fa-solid fa-wallet" aria-hidden="true"></i>
+                    <span>资产管理</span>
+                </a>
+                <a href="#" class="nav-item" data-page="renqing" aria-label="人情往来">
+                    <i class="fa-solid fa-handshake" aria-hidden="true"></i>
+                    <span>人情往来</span>
+                </a>
+                <a href="#" class="nav-item" data-page="budget" aria-label="预算管理">
+                    <i class="fa-solid fa-bullseye" aria-hidden="true"></i>
+                    <span>预算管理</span>
+                </a>
+                <a href="#" class="nav-item" data-page="analytics" aria-label="报表分析">
+                    <i class="fa-solid fa-chart-line" aria-hidden="true"></i>
+                    <span>报表分析</span>
+                </a>
+                <a href="#" class="nav-item" data-page="help" aria-label="使用帮助">
+                    <i class="fa-solid fa-circle-question" aria-hidden="true"></i>
+                    <span>使用帮助</span>
+                </a>
+                <a href="#" class="nav-item" data-page="settings" aria-label="设置">
+                    <i class="fa-solid fa-gear" aria-hidden="true"></i>
+                    <span>设置</span>
+                </a>
+            </nav>
+
+            <footer class="sidebar__footer">
+                <div class="member-badge">
+                    <i class="fa-solid fa-users" aria-hidden="true"></i>
+                    <span id="sidebar-member-count">家庭成员 4 人</span>
+                </div>
+            </footer>
+        </aside>
+
+        <!-- ═══ 主区域 ═══ -->
+        <div class="main-wrapper">
+
+            <!-- 顶部导航栏 -->
+            <header class="topbar" role="banner">
+                <div class="topbar__left">
+                    <h1 class="page-title" id="page-title">仪表盘</h1>
+                    <span class="page-subtitle" id="page-subtitle">2026年3月</span>
+                </div>
+                <div class="topbar__right">
+                    <div class="global-operator-wrap">
+                        <i class="fa-solid fa-user-circle"></i>
+                        <select id="global-operator" class="form-control"></select>
+                    </div>
+                    <div class="topbar__divider"></div>
+                    <button class="btn btn--icon" id="btn-theme" aria-label="切换主题">
+                        <i class="fa-solid fa-circle-half-stroke" aria-hidden="true"></i>
+                    </button>
+                    <button class="btn btn--secondary" id="btn-import" aria-label="导入账本">
+                        <i class="fa-solid fa-file-import" aria-hidden="true"></i>
+                        <span>导入</span>
+                    </button>
+                    <button class="btn btn--primary" id="btn-export" aria-label="导出账本">
+                        <i class="fa-solid fa-file-export" aria-hidden="true"></i>
+                        <span>导出</span>
+                    </button>
+                    <input type="file" id="file-import-input" accept=".xlsx,.xls" hidden aria-hidden="true">
+                </div>
+            </header>
+
+            <!-- 页面内容区 -->
+            <main class="content" role="main">
+
+                <!-- ── 仪表盘 ── -->
+                <section id="page-dashboard" class="page active" aria-labelledby="page-title">
+                    <!-- 概览卡片 -->
+                    <div class="stats-grid">
+                        <article class="stat-card stat-card--primary glass" data-stat-type="networth" aria-label="总资产">
+                            <div class="stat-card__icon"><i class="fa-solid fa-sack-dollar" aria-hidden="true"></i>
+                            </div>
+                            <div class="stat-card__body">
+                                <h2 class="stat-card__label">总资产</h2>
+                                <p class="stat-card__value" id="stat-total">¥0.00</p>
+                            </div>
+                        </article>
+                        <article class="stat-card stat-card--income glass" data-stat-type="income" aria-label="本月收入">
+                            <div class="stat-card__icon"><i class="fa-solid fa-arrow-trend-up" aria-hidden="true"></i>
+                            </div>
+                            <div class="stat-card__body">
+                                <h2 class="stat-card__label">本月收入</h2>
+                                <p class="stat-card__value stat-card__value--income" id="stat-income">¥0.00</p>
+                            </div>
+                        </article>
+                        <article class="stat-card stat-card--expense glass" data-stat-type="expense" aria-label="本月支出">
+                            <div class="stat-card__icon"><i class="fa-solid fa-arrow-trend-down" aria-hidden="true"></i>
+                            </div>
+                            <div class="stat-card__body">
+                                <h2 class="stat-card__label">本月支出</h2>
+                                <p class="stat-card__value stat-card__value--expense" id="stat-expense">¥0.00</p>
+                            </div>
+                        </article>
+                        <article class="stat-card stat-card--net glass" data-stat-type="balance" aria-label="本月结余">
+                            <div class="stat-card__icon"><i class="fa-solid fa-piggy-bank" aria-hidden="true"></i>
+                            </div>
+                            <div class="stat-card__body">
+                                <h2 class="stat-card__label">本月结余</h2>
+                                <p class="stat-card__value" id="stat-net">¥0.00</p>
+                            </div>
+                        </article>
+                    </div>
+
+                    <!-- 主内容：左=记账表单，右=图表 -->
+                    <div class="dashboard-grid">
+                        <!-- 记账表单 -->
+                        <div class="form-panel glass">
+                            <h2 class="panel-title"><i class="fa-solid fa-plus-circle" aria-hidden="true"></i> 记一笔
+                            </h2>
+                            <form id="tx-form" novalidate>
+                                <!-- 大类 Segmented Control -->
+                                <div class="form-group tx-segment-group">
+                                    <div class="segment-ctrl" role="group" aria-label="选择大类">
+                                        <button type="button" class="segment-btn active" data-value="支出">
+                                            <i class="fa-solid fa-arrow-trend-down"></i>支出
+                                        </button>
+                                        <button type="button" class="segment-btn" data-value="收入">
+                                            <i class="fa-solid fa-arrow-trend-up"></i>收入
+                                        </button>
+                                        <button type="button" class="segment-btn" data-value="流转">
+                                            <i class="fa-solid fa-right-left"></i>流转
+                                        </button>
+                                        <button type="button" class="segment-btn" data-value="借贷">
+                                            <i class="fa-solid fa-handshake"></i>借贷
+                                        </button>
+                                    </div>
+                                    <input type="hidden" id="tx-category" name="category" value="支出" required>
+                                </div>
+
+                                <!-- 金额 - 独占一行，大字 + 焦点发光 -->
+                                <div class="form-group tx-amount-hero">
+                                    <label for="tx-amount">金额 <span class="required" aria-hidden="true">*</span></label>
+                                    <div class="amount-input-wrap">
+                                        <span class="amount-prefix">¥</span>
+                                        <input type="number" id="tx-amount" name="amount" placeholder="0.00"
+                                            step="0.01" min="0.01" required autocomplete="off">
+                                    </div>
+                                </div>
+
+                                <!-- 第一行网格：日期 + 类型 -->
+                                <div class="tx-grid-row">
+                                    <div class="form-group">
+                                        <label for="tx-date">日期 <span class="required" aria-hidden="true">*</span></label>
+                                        <input type="date" id="tx-date" name="date" required autocomplete="off">
+                                    </div>
+                                    <div class="form-group" id="wrapper-type">
+                                        <label for="tx-type">类型 <span class="required" aria-hidden="true">*</span></label>
+                                        <select id="tx-type" name="type" required></select>
+                                    </div>
+                                </div>
+
+                                <!-- 第二行网格：账户 + 消费对象 -->
+                                <div class="tx-grid-row">
+                                    <div class="form-group" id="wrapper-account">
+                                        <label for="tx-account">账户 <span class="required" aria-hidden="true">*</span></label>
+                                        <select id="tx-account" name="account" required></select>
+                                    </div>
+                                    <div class="form-group" id="wrapper-beneficiary">
+                                        <label for="tx-beneficiary">消费对象</label>
+                                        <select id="tx-beneficiary" name="beneficiary"></select>
+                                    </div>
+                                </div>
+
+                                <!-- 流转专属行（hidden 默认） -->
+                                <div class="tx-grid-row" id="wrapper-transfer" hidden>
+                                    <div class="form-group">
+                                        <label for="tx-transfer-from">转出账户 <span class="required" aria-hidden="true">*</span></label>
+                                        <select id="tx-transfer-from" name="transferFrom"></select>
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="tx-transfer-to">转入账户 <span class="required" aria-hidden="true">*</span></label>
+                                        <select id="tx-transfer-to" name="transferTo"></select>
+                                    </div>
+                                </div>
+
+                                <!-- 借贷专属行 -->
+                                <div class="tx-grid-row">
+                                    <div class="form-group" id="wrapper-loan-target" hidden>
+                                        <label for="tx-loan-target">借/还款对象 <span class="required" aria-hidden="true">*</span></label>
+                                        <input type="text" id="tx-loan-target" name="loanTarget"
+                                            list="loan-target-list" placeholder="下拉选择或输入新建">
+                                        <datalist id="loan-target-list"></datalist>
+                                    </div>
+                                </div>
+
+                                <!-- 明细备注（全宽） -->
+                                <div class="form-group">
+                                    <label for="tx-note">明细备注</label>
+                                    <input type="text" id="tx-note" name="note" placeholder="这笔钱花在哪里...">
+                                </div>
+
+                                <!-- 打标签区 -->
+                                <div class="tx-tags-section" style="margin-top: var(--space-4);">
+                                    <div class="tx-tags-label"><i class="fa-solid fa-tags"></i> 打标签</div>
+                                    <div class="tx-tags-pool" id="tx-tags-pool">
+                                        <!-- 由 JS 渲染 -->
+                                    </div>
+                                    <input type="hidden" id="tx-tags" name="tags" value="">
+                                </div>
+
+                                <div class="form-error" id="form-error" role="alert" aria-live="polite" hidden></div>
+
+                                <button type="submit" class="btn btn--primary btn--full tx-submit-btn">
+                                    <i class="fa-solid fa-check" aria-hidden="true"></i> 保存记录
+                                </button>
+                            </form>
+
+                        </div>
+
+                        <!-- 图表区 -->
+                        <div class="charts-col">
+                            <div class="chart-panel glass">
+                                <h2 class="panel-title"><i class="fa-solid fa-chart-line" aria-hidden="true"></i>
+                                    月度收支趋势
+                                </h2>
+                                <div class="chart-wrap" style="height:260px">
+                                    <canvas id="trendChart" aria-label="月度收支趋势图"></canvas>
+                                </div>
+                                <div id="legend-trendChart" class="custom-legend" role="list"></div>
+                            </div>
+
+                            <div class="pie-charts-row">
+                                <div class="chart-panel glass">
+                                    <h2 class="panel-title"><i class="fa-solid fa-chart-pie" aria-hidden="true"></i>
+                                        本月支出分类
+                                    </h2>
+                                    <div class="chart-wrap" style="height:220px">
+                                        <canvas id="categoryChart" aria-label="支出分类饼图"></canvas>
+                                    </div>
+                                    <div id="legend-categoryChart" class="custom-legend" role="list"></div>
+                                </div>
+                                <div class="chart-panel glass">
+                                    <h2 class="panel-title"><i class="fa-solid fa-chart-pie" aria-hidden="true"></i>
+                                        本月收入分类
+                                    </h2>
+                                    <div class="chart-wrap" style="height:220px">
+                                        <canvas id="incomeCategoryChart" aria-label="收入分类饼图"></canvas>
+                                    </div>
+                                    <div id="legend-incomeCategoryChart" class="custom-legend" role="list"></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+
+                <section id="page-transactions" class="page" aria-label="账单明细" hidden>
+                    <!-- 内容已并入日历视图 -->
+                </section>
+
+                <!-- ── 账本日历（日历 + 明细展开） ── -->
+                <section id="page-calendar" class="page" aria-label="账本日历" hidden>
+                    <article class="table-panel glass">
+                        <div class="calendar-header">
+                            <h2 class="calendar-title" id="calendar-title-display">2026年3月</h2>
+                            <div class="calendar-nav">
+                                <button class="btn btn--icon" id="btn-prev-month"><i
+                                        class="fa-solid fa-chevron-left"></i></button>
+                                <button class="btn btn--secondary" id="btn-current-month">本月</button>
+                                <button class="btn btn--icon" id="btn-next-month"><i
+                                        class="fa-solid fa-chevron-right"></i></button>
+                            </div>
+                        </div>
+                        <div class="calendar-grid">
+                            <div class="calendar-weekday">周一</div>
+                            <div class="calendar-weekday">周二</div>
+                            <div class="calendar-weekday">周三</div>
+                            <div class="calendar-weekday">周四</div>
+                            <div class="calendar-weekday">周五</div>
+                            <div class="calendar-weekday">周六</div>
+                            <div class="calendar-weekday">周日</div>
+                            <!-- 日历格子通过 JS 生成 -->
+                            <div id="calendar-days-container" style="display: contents;"></div>
+                        </div>
+                    </article>
+
+                    <!-- 日历明细下钻区 -->
+                    <div class="table-panel glass" style="margin-top: var(--space-5);" id="cal-detail-panel">
+                        <div class="table-panel__header">
+                            <h2 class="panel-title"><i class="fa-solid fa-receipt" aria-hidden="true"></i>
+                                <span id="cal-detail-title">点击日期查看当日流水</span>
+                            </h2>
+                            <div class="table-filters" role="search">
+                                <select id="cal-filter-member" class="filter-ctrl" aria-label="按成员筛选">
+                                    <option value="">全部成员</option>
+                                </select>
+                                <select id="cal-filter-category" class="filter-ctrl" aria-label="按大类筛选">
+                                    <option value="">全部大类</option>
+                                    <option value="收入">收入</option>
+                                    <option value="支出">支出</option>
+                                    <option value="流转">流转</option>
+                                    <option value="借贷">借贷</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="table-wrap">
+                            <table class="data-table" id="cal-tx-table">
+                                <thead>
+                                    <tr>
+                                        <th scope="col">日期</th>
+                                        <th scope="col">大类</th>
+                                        <th scope="col">类型</th>
+                                        <th scope="col">操作人</th>
+                                        <th scope="col">账户</th>
+                                        <th scope="col">备注</th>
+                                        <th scope="col" class="text-right">金额</th>
+                                        <th scope="col" class="text-center">操作</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="cal-tx-tbody" aria-live="polite"></tbody>
+                            </table>
+                        </div>
+                        <div class="table-summary" id="cal-tx-summary" aria-live="polite"></div>
+                    </div>
+                </section>
+
+                <!-- ── 资产管理 ── -->
+                <section id="page-assets" class="page" aria-label="资产管理" hidden>
+                    <div class="assets-grid" id="assets-grid">
+                        <!-- 动态渲染账户卡片 -->
+                    </div>
+                    <!-- 借贷往来区块 -->
+                    <div class="glass panel-section">
+                        <h2 class="panel-title"><i class="fa-solid fa-handshake" aria-hidden="true"></i>
+                            借贷往来</h2>
+                        <div class="assets-grid" id="loan-stats-grid">
+                            <!-- 动态渲染借贷统计卡片 -->
+                        </div>
+                    </div>
+                    <div class="glass panel-section">
+                        <h2 class="panel-title"><i class="fa-solid fa-sliders" aria-hidden="true"></i>
+                            设置初始余额</h2>
+                        <p style="color:var(--text-muted);font-size:0.875rem;margin-bottom:1rem;">
+                            首次使用时，填写各账户的当前实际余额作为期初余额。</p>
+                        <div class="balance-form-grid" id="balance-form-grid">
+                            <!-- 动态渲染 -->
+                        </div>
+                        <button class="btn btn--primary" id="btn-save-balances" style="margin-top:1rem">
+                            <i class="fa-solid fa-save" aria-hidden="true"></i> 保存期初余额
+                        </button>
+                    </div>
+                </section>
+
+                <!-- ── 特别关注 ── -->
+                <section id="page-focus" class="page" aria-label="特别关注" hidden>
+                    <div class="focus-summary-grid" id="focus-summary-grid">
+                        <!-- 按 flag 类型统计卡片，动态渲染 -->
+                    </div>
+                    <div class="table-panel glass">
+                        <div class="table-panel__header">
+                            <h2 class="panel-title"><i class="fa-solid fa-star" aria-hidden="true"></i>
+                                特别关注流水</h2>
+                            <div class="table-filters">
+                                <select id="focus-filter-flag" class="filter-ctrl" aria-label="按标记筛选">
+                                    <option value="">全部标记</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="table-wrap">
+                            <table class="data-table" id="focus-tx-table">
+                                <thead>
+                                    <tr>
+                                        <th scope="col">日期</th>
+                                        <th scope="col">大类</th>
+                                        <th scope="col">类型</th>
+                                        <th scope="col">操作人</th>
+                                        <th scope="col">备注</th>
+                                        <th scope="col">标记</th>
+                                        <th scope="col" class="text-right">金额</th>
+                                        <th scope="col" class="text-center">操作</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="focus-tx-tbody" aria-live="polite"></tbody>
+                            </table>
+                        </div>
+                        <div class="table-summary" id="focus-tx-summary" aria-live="polite"></div>
+                    </div>
+                </section>
+
+                <!-- ── 预算管理 V7 仪表盘看板 & 向导 (原生重构版) ── -->
+                <section id="page-budget" class="page" aria-label="预算管理" hidden>
+                    <div id="budget-app-container">
+                        <!-- DOM由原生 JS controller 渲染 -->
+                    </div>
+                </section>
+
+                <!-- ── 报表分析 ── -->
+                <section id="page-analytics" class="page" aria-label="报表分析" hidden>
+                    <div class="analytics-grid">
+                        <div class="chart-panel glass">
+                            <h2 class="panel-title"><i class="fa-solid fa-chart-bar" aria-hidden="true"></i>
+                                年度收支趋势</h2>
+                            <div class="chart-wrap" style="height:280px">
+                                <canvas id="yearChart" aria-label="年度收支趋势图"></canvas>
+                            </div>
+                            <div id="legend-yearChart" class="custom-legend" role="list"></div>
+                        </div>
+                        <div class="chart-panel glass">
+                            <h2 class="panel-title"><i class="fa-solid fa-users" aria-hidden="true"></i>
+                                家庭成员支出对比</h2>
+                            <div class="chart-wrap" style="height:280px">
+                                <canvas id="memberChart" aria-label="家庭成员支出对比图"></canvas>
+                            </div>
+                            <div id="legend-memberChart" class="custom-legend" role="list"></div>
+                        </div>
+                        <div class="chart-panel glass">
+                            <h2 class="panel-title"><i class="fa-solid fa-landmark" aria-hidden="true"></i>
+                                账户余额分布</h2>
+                            <div class="chart-wrap" style="height:280px">
+                                <canvas id="accountChart" aria-label="账户余额分布图"></canvas>
+                            </div>
+                            <div id="legend-accountChart" class="custom-legend" role="list"></div>
+                        </div>
+                        <div class="chart-panel glass">
+                            <h2 class="panel-title"><i class="fa-solid fa-chart-pie" aria-hidden="true"></i>
+                                全年支出分类</h2>
+                            <div class="chart-wrap" style="height:280px">
+                                <canvas id="yearCategoryChart" aria-label="全年支出分类饼图"></canvas>
+                            </div>
+                            <div id="legend-yearCategoryChart" class="custom-legend" role="list">
+                            </div>
+                        </div>
+                        <div class="chart-panel glass">
+                            <h2 class="panel-title"><i class="fa-solid fa-handshake-angle" aria-hidden="true"></i>
+                                借贷流向分析</h2>
+                            <div class="chart-wrap" style="height:280px">
+                                <canvas id="loanChart" aria-label="借贷流向柱状图"></canvas>
+                            </div>
+                            <div id="legend-loanChart" class="custom-legend" role="list"></div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- ── 使用帮助 ── -->
+                <section id="page-help" class="page" aria-label="使用帮助" hidden>
+                    <div class="help-container glass">
+                        <div class="help-header">
+                            <h2 class="panel-title"><i class="fa-solid fa-circle-info"></i> 使用帮助与指引</h2>
+                            <p>点击下方主题开启交互式引导教学</p>
+                        </div>
+                        <div class="help-topics-grid" id="help-topics-grid">
+                            <div class="help-card interactive" onclick="window.app.startTutorial('basic')">
+                                <div class="help-card__icon"><i class="fa-solid fa-rocket"></i></div>
+                                <h3>新手入门</h3>
+                                <p>了解如何记账、查看报表及资产管理。</p>
+                            </div>
+                            <div class="help-card interactive" onclick="window.app.startTutorial('credit')">
+                                <div class="help-card__icon"><i class="fa-solid fa-credit-card"></i></div>
+                                <h3>信用卡管理</h3>
+                                <p>如何设置额度及记录还款流水。</p>
+                            </div>
+                            <div class="help-card interactive" onclick="window.app.startTutorial('family')">
+                                <div class="help-card__icon"><i class="fa-solid fa-house-user"></i></div>
+                                <h3>家庭共同支出</h3>
+                                <p>关于受益人与共同支出的正确姿势。</p>
+                            </div>
+                        </div>
+                        <div id="tutorial-viewport" class="tutorial-viewport" hidden>
+                            <div class="tutorial-step-header">
+                                <h4 id="tutorial-title">步骤标题</h4>
+                                <button class="btn btn--icon" onclick="window.app.stopTutorial()"><i
+                                        class="fa-solid fa-xmark"></i></button>
+                            </div>
+                            <div class="tutorial-content">
+                                <div class="tutorial-media" id="tutorial-media-box"></div>
+                                <div class="tutorial-text" id="tutorial-text-box"></div>
+                            </div>
+                            <div class="tutorial-controls">
+                                <button class="btn btn--secondary" id="tutorial-prev-btn">上一步</button>
+                                <button class="btn btn--primary" id="tutorial-next-btn">下一步</button>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- ── 设置 ── -->
+                <section id="page-settings" class="page" aria-label="设置" hidden>
+                    <div class="settings-grid"
+                        style="display: grid; gap: 1.5rem; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));">
+
+                        <!-- 账户设置 -->
+                        <div class="glass" style="padding: 1.5rem; grid-column: 1 / -1;">
+                            <h2 class="panel-title"><i class="fa-solid fa-wallet" aria-hidden="true"></i>
+                                储蓄账户管理</h2>
+                            <div id="settings-accounts" class="settings-tags-horizontal"
+                                style="margin-bottom: 1rem;">
+                            </div>
+                            <div style="display: flex; gap: 0.5rem; max-width: 400px;">
+                                <input type="text" id="new-account-input" placeholder="输入账户名 (如: 招行)..." style="flex:1">
+                                <button class="btn btn--secondary"
+                                    onclick="window.app.addSetting('account')">添加</button>
+                            </div>
+                        </div>
+
+                        <!-- 信用账户设置 -->
+                        <div class="glass" style="padding: 1.5rem; grid-column: 1 / -1;">
+                            <h2 class="panel-title"><i class="fa-solid fa-credit-card" aria-hidden="true"></i>
+                                信用/借贷管理</h2>
+                            <div id="settings-credit-accounts" class="settings-tags-horizontal"
+                                style="margin-bottom: 1rem;">
+                            </div>
+                            <div style="display: flex; gap: 0.5rem; max-width: 600px;">
+                                <input type="text" id="new-credit-input" placeholder="账户名 (如: 校园卡)..."
+                                    style="flex:2">
+                                <input type="number" id="new-credit-limit-input" placeholder="总额度"
+                                    style="flex:1">
+                                <button class="btn btn--secondary"
+                                    onclick="window.app.addSetting('credit')">添加</button>
+                            </div>
+                        </div>
+
+                        <!-- 成员设置 -->
+                        <div class="glass" style="padding: 1.5rem; grid-column: 1 / -1;">
+                            <h2 class="panel-title"><i class="fa-solid fa-users" aria-hidden="true"></i>
+                                家庭成员管理</h2>
+                            <div id="settings-members" class="settings-tags-horizontal"
+                                style="margin-bottom: 1rem;">
+                            </div>
+                            <div style="display: flex; gap: 0.5rem; max-width: 400px;">
+                                <input type="text" id="new-member-input" placeholder="输入新成员名..." style="flex:1">
+                                <button class="btn btn--secondary" onclick="window.app.addSetting('member')">添加</button>
+                            </div>
+                        </div>
+
+                        <!-- 大类/子类型设置 -->
+                        <div class="glass" style="padding: 1.5rem; grid-column: 1 / -1;">
+                            <div
+                                style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+                                <h2 class="panel-title" style="margin:0"><i class="fa-solid fa-tags"
+                                        aria-hidden="true"></i>
+                                    交易分类管理</h2>
+                                <select id="settings-category-select" class="filter-ctrl" style="width: 120px;">
+                                    <option value="支出">支出</option>
+                                    <option value="收入">收入</option>
+                                    <option value="流转">流转</option>
+                                    <option value="借贷">借贷</option>
+                                </select>
+                            </div>
+                            <div id="settings-types"
+                                style="margin-bottom: 1rem; display: flex; flex-wrap: wrap; gap: 0.5rem;">
+                            </div>
+                            <div style="display: flex; gap: 0.5rem; max-width: 400px;">
+                                <input type="text" id="new-type-input" placeholder="输入新分类名..." style="flex:1">
+                                <button class="btn btn--secondary" onclick="window.app.addSetting('type')">添加</button>
+                            </div>
+                        </div>
+
+                        <!-- 标签管理（横向药丸） -->
+                        <div class="glass" style="padding: 1.5rem; grid-column: 1 / -1;">
+                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+                                <h2 class="panel-title" style="margin:0">
+                                    <i class="fa-solid fa-tags" aria-hidden="true"></i> 账单标签管理
+                                </h2>
+                            </div>
+                            <div id="settings-tags-pool" class="settings-tags-horizontal"></div>
+                            <div style="display: flex; gap: 0.5rem; max-width: 400px; margin-top: 0.75rem;">
+                                <input type="text" id="new-tag-input" placeholder="输入新标签名..." style="flex:1">
+                                <button class="btn btn--secondary" onclick="window.app.addSetting('tag')">添加标签</button>
+                            </div>
+                        </div>
+
+
+                        <div class="glass"
+                            style="padding: 1.5rem; grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center;">
+                            <div>
+                                <h2 class="panel-title" style="margin-bottom: 0.25rem;"><i
+                                        class="fa-solid fa-triangle-exclamation" style="color:var(--color-expense)"
+                                        aria-hidden="true"></i>
+                                    恢复默认设置
+                                </h2>
+                                <p style="color:var(--text-muted);font-size:0.875rem;">
+                                    将所有账户、成员、分类还原为初次使用时的状态（不影响已有的账单数据）。</p>
+                            </div>
+                            <button class="btn" onclick="window.app.resetSettings()"
+                                style="background:hsl(4,86%,60%,0.1);color:var(--color-expense);border:1px solid hsl(4,86%,60%,0.3)">
+                                <i class="fa-solid fa-rotate-left"></i> 恢复默认
+                            </button>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- ── 人情往来 V6 ──────────────────────────── -->
+                <section id="page-renqing" class="page" aria-label="人情往来" hidden>
+                    <div class="dashboard-grid">
+                        <!-- 左：录入表单 -->
+                        <div class="form-panel glass">
+                            <h2 class="panel-title">
+                                <i class="fa-solid fa-heart-handshake"></i> 记人情
+                            </h2>
+                            <form id="rq-form" novalidate>
+                                <div class="tx-grid-row">
+                                    <div class="form-group">
+                                        <label for="rq-contact">对方姓名 <span class="required">*</span></label>
+                                        <div class="input-with-icon">
+                                            <i class="fa-regular fa-user"></i>
+                                            <input type="text" id="rq-contact" list="rq-contact-list" placeholder="如：张三 (可下拉选历史人名)" autocomplete="off">
+                                            <datalist id="rq-contact-list"></datalist>
+                                        </div>
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="rq-event">关联事件 <span class="required">*</span></label>
+                                        <div class="input-with-icon">
+                                            <i class="fa-regular fa-calendar-star"></i>
+                                            <input type="text" id="rq-event" list="rq-event-list" placeholder="如：婚礼 (可下拉选历史事件)" autocomplete="off">
+                                            <datalist id="rq-event-list"></datalist>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="tx-grid-row">
+                                    <div class="form-group">
+                                        <label for="rq-date">日期 <span class="required">*</span></label>
+                                        <input type="date" id="rq-date">
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="rq-direction">往来方向 <span class="required">*</span></label>
+                                        <select id="rq-direction">
+                                            <option value="我送出">我送出（礼金/红包）</option>
+                                            <option value="我收到">我收到（礼金/红包）</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <div class="tx-amount-hero form-group">
+                                    <label for="rq-amount">礼金金额 <span class="required">*</span></label>
+                                    <div class="amount-input-wrap">
+                                        <span class="amount-prefix">¥</span>
+                                        <input type="number" id="rq-amount" placeholder="0.00" step="0.01" min="1">
+                                    </div>
+                                </div>
+                                <div class="form-group">
+                                    <label for="rq-note">备注说明</label>
+                                    <input type="text" id="rq-note" placeholder="关系备注...">
+                                </div>
+                                <div class="form-error" id="rq-form-error" hidden></div>
+                                <div style="margin-top: var(--space-5);">
+                                    <button type="submit" class="btn btn--primary btn--full tx-submit-btn">
+                                        <i class="fa-solid fa-check"></i> 记录人情
+                                    </button>
+                                </div>
+                            </form>
+                        </div>
+
+                        <!-- 右：统计看板 + 台账 -->
+                        <div class="charts-col">
+                            <div class="chart-panel glass">
+                                <h2 class="panel-title">
+                                    <i class="fa-solid fa-scale-balanced"></i> 往来台账
+                                </h2>
+                                <!-- 统计汇总行 -->
+                                <div class="rq-summary-row" id="rq-summary-row">
+                                    <!-- JS生成 -->
+                                </div>
+                                <!-- 按姓名分组过滤 -->
+                                <div class="form-group" style="margin-bottom:var(--space-3)">
+                                    <select id="rq-filter-contact" style="width:100%">
+                                        <option value="">——所有往来对象——</option>
+                                    </select>
+                                </div>
+                                <!-- 台账列表 -->
+                                <div id="rq-list" class="rq-list-wrap">
+                                    <!-- JS动态渲染 -->
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+            </main>
+
+        </div>
+    </div>
+
+    <!-- 仪表盘指标卡片详情弹窗 -->
+    <div class="modal-overlay" id="dashboard-detail-modal" hidden>
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3><i class="fa-solid fa-circle-info"></i> <span id="dashboard-modal-title">详情</span></h3>
+                <button class="btn btn--icon" id="btn-close-dashboard-modal" aria-label="关闭"><i
+                        class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div class="modal-body" id="dashboard-modal-body" style="max-height: 60vh; overflow-y: auto;">
+                <!-- 动态内容 -->
+            </div>
+        </div>
+    </div>
+
+    <!-- 日历模式下点击某天的明细弹窗 -->
+    <div class="modal-overlay" id="daily-detail-modal" hidden>
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3 class="panel-title" style="margin:0"><i class="fa-regular fa-calendar-check"></i> <span
+                        id="modal-date-title">2026/03/05 日账单明细</span></h3>
+                <button class="btn btn--icon" id="btn-close-modal"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div class="modal-body">
+                <div class="table-wrap">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>大类</th>
+                                <th>类型</th>
+                                <th>账户</th>
+                                <th>金额</th>
+                            </tr>
+                        </thead>
+                        <tbody id="modal-daily-tbody">
+                            <!-- 动态加载 -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 数据转移防丢失弹窗 -->
+    <div class="modal-overlay" id="migration-modal" hidden>
+        <div class="modal-content" style="max-width: 440px;">
+            <div class="modal-header">
+                <h3 class="panel-title" style="margin:0"><i class="fa-solid fa-shuffle text-primary"></i>
+                    存在历史数据依赖</h3>
+                <button class="btn btn--icon" id="btn-close-migration"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div class="modal-body">
+                <p style="margin-bottom: 1.25rem; font-size: 0.95rem; color: var(--text-sub);">
+                    你想删除的 <strong id="migration-old-name" style="color:var(--text-main);"></strong>
+                    正在被多条历史记录使用。<br><br>请选择一个<strong>新项目</strong>将这些记录转移过去，否则强行删除将破坏历史账单，影响报表的准确性：
+                </p>
+                <div class="form-group">
+                    <label>转移至新项目</label>
+                    <div class="form-input-wrap">
+                        <i class="fa-solid fa-arrow-right-arrow-left text-primary"></i>
+                        <select id="migration-new-select" class="form-control" style="width: 100%;"></select>
+                    </div>
+                </div>
+                <div style="display: flex; gap: var(--space-3); margin-top: var(--space-4); justify-content: flex-end;">
+                    <button class="btn btn--secondary" id="btn-cancel-migration">取消删除</button>
+                    <button class="btn btn--primary" id="btn-confirm-migration">确认转移并删除</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 人情往来钻取明细弹窗 -->
+    <div class="modal-overlay" id="rq-detail-modal" style="z-index: 10000;" hidden>
+        <div class="modal-content rq-modal-content">
+            <div class="modal-header">
+                <div>
+                    <h3 class="panel-title" style="margin:0"><i class="fa-solid fa-list" id="rq-modal-icon"></i> <span id="rq-modal-title">人情往来明细</span></h3>
+                    <p class="modal-subtitle" id="rq-modal-subtitle"></p>
+                </div>
+                <!-- 保持原有的关闭结构但不覆写头部排版 -->
+                <button class="btn btn--icon" id="btn-close-rq-modal" onclick="window.app.closeRqDetail()"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div class="modal-body">
+                <!-- 顶部汇总 -->
+                <div class="rq-modal-summary" id="rq-modal-summary">
+                    <!-- JS 生成净收支等徽章 -->
+                </div>
+                <!-- 表格 -->
+                <div class="table-wrap" style="max-height: 400px; overflow-y: auto;">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>日期</th>
+                                <th>对方姓名</th>
+                                <th>事件</th>
+                                <th>方向</th>
+                                <th class="text-right">金额 (¥)</th>
+                            </tr>
+                        </thead>
+                        <tbody id="rq-modal-tbody">
+                            <!-- JS 动态灌入明细行 -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 账户资产详情弹窗 -->
+    <div class="modal-overlay" id="account-detail-modal" style="z-index: 10000;" hidden>
+        <div class="modal-content" style="max-width: 800px;">
+            <div class="modal-header">
+                <div>
+                    <h3 class="panel-title" style="margin:0"><i class="fa-solid fa-wallet text-primary"></i> <span id="account-modal-title">账户详情</span></h3>
+                </div>
+                <button class="btn btn--icon" id="btn-close-account-modal" onclick="window.app.closeAccountDetail()"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div class="modal-body">
+                <div id="account-modal-summary" style="margin-bottom: var(--space-4);">
+                    <!-- JS 动态渲染汇总信息 -->
+                </div>
+                <div class="table-wrap" style="max-height: 50vh; overflow-y: auto;">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>日期</th>
+                                <th>类型</th>
+                                <th>备注</th>
+                                <th class="text-right">金额 (¥)</th>
+                            </tr>
+                        </thead>
+                        <tbody id="account-modal-tbody">
+                            <!-- JS 动态灌入明细行 -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast 通知层 -->
+    <div id="toast-container" class="toast-container" role="region" aria-live="polite" aria-label="系统通知">
+    </div>
+
+    <!-- 脚本（放 body 末尾，Vercel 规范） -->
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
+    <script type="module" src="js/controllers/main.js"></script>
+    <script src="js/chartUtils.js?v=3.5"></script>
+    <script src="js/excel.js?v=3.5"></script>
+</body>
+
+</html>
